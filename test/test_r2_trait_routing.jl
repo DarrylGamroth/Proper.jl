@@ -1031,10 +1031,12 @@ end
             @test fws.scratch isa CUDA.CuArray
             rho2 = Proper.ensure_rho2_map!(fws, 16, 16, 1f-3)
             @test rho2 isa CUDA.CuArray
-            @test fws.forward_plan !== nothing
-            @test fws.backward_plan !== nothing
             pfft = fws.forward_plan
             pbfft = fws.backward_plan
+            @test pfft isa CUDA.CUFFT.CuFFTPlan
+            @test pbfft isa CUDA.CUFFT.CuFFTPlan
+            @test fieldtype(typeof(fws), :forward_plan) === Union{Nothing,typeof(pfft)}
+            @test fieldtype(typeof(fws), :backward_plan) === Union{Nothing,typeof(pbfft)}
             wf.reference_surface = Proper.PLANAR
             prop_ptp(wf, 0.01f0, ctx)
             @test fws.forward_plan === pfft

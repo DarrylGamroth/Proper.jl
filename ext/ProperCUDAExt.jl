@@ -4,8 +4,14 @@ using Proper
 using CUDA
 using CUDA.CUFFT
 
-const CUFFTFwdPlan2D{T} = CUDA.CUFFT.CuFFTPlan{Complex{T},Complex{T},CUDA.CUFFT.CUFFT_FORWARD,true,2,2,Nothing}
-const CUFFTBwdPlan2D{T} = CUDA.CUFFT.CuFFTPlan{Complex{T},Complex{T},CUDA.CUFFT.CUFFT_INVERSE,true,2,2,Nothing}
+# cuFFT 6.6 removed the scratch-buffer type parameter from CuFFTPlan.
+@static if Base.pkgversion(CUDA.CUFFT) >= v"6.6.0"
+    const CUFFTFwdPlan2D{T} = CUDA.CUFFT.CuFFTPlan{Complex{T},Complex{T},CUDA.CUFFT.CUFFT_FORWARD,true,2,2}
+    const CUFFTBwdPlan2D{T} = CUDA.CUFFT.CuFFTPlan{Complex{T},Complex{T},CUDA.CUFFT.CUFFT_INVERSE,true,2,2}
+else
+    const CUFFTFwdPlan2D{T} = CUDA.CUFFT.CuFFTPlan{Complex{T},Complex{T},CUDA.CUFFT.CUFFT_FORWARD,true,2,2,Nothing}
+    const CUFFTBwdPlan2D{T} = CUDA.CUFFT.CuFFTPlan{Complex{T},Complex{T},CUDA.CUFFT.CUFFT_INVERSE,true,2,2,Nothing}
+end
 const MaybeCUFFTFwdPlan2D{T} = Union{Nothing,CUFFTFwdPlan2D{T}}
 const MaybeCUFFTBwdPlan2D{T} = Union{Nothing,CUFFTBwdPlan2D{T}}
 
