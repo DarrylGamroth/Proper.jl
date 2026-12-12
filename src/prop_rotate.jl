@@ -273,6 +273,7 @@ end
 )
     size(out) == size(old_image) || throw(ArgumentError("output size must match input image"))
     ny, nx = size(out)
+    _check_device_output(out, old_image)
     sty_exec = rotate_exec_style(
         array_layout_style(typeof(out)),
         array_layout_style(typeof(old_image)),

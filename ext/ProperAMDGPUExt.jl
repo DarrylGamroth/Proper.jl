@@ -11,11 +11,6 @@ const MaybeROCFFTBwdPlan2D{T} = Union{Nothing,ROCFFTBwdPlan2D{T}}
 
 Proper.backend_style(::Type{<:AMDGPU.ROCArray}) = Proper.AMDGPUBackend()
 Proper.fft_style(::Type{<:AMDGPU.ROCArray}) = Proper.ROCFFTStyle()
-Proper.interp_style(::Type{<:AMDGPU.ROCArray}) = Proper.CubicInterpStyle()
-Proper.shift_kernel_style(::Type{<:AMDGPU.ROCArray}) = Proper.ShiftKAStyle()
-Proper.geometry_kernel_style(::Type{<:AMDGPU.ROCArray}) = Proper.GeometryKAStyle()
-Proper.sampling_kernel_style(::Type{<:AMDGPU.ROCArray}) = Proper.SamplingKAStyle()
-Proper.interp_kernel_style(::Type{<:AMDGPU.ROCArray}) = Proper.InterpKAStyle()
 Proper.workspace_vector(::Type{<:AMDGPU.ROCArray}, ::Type{T}, n::Integer=0) where {T<:AbstractFloat} = AMDGPU.ROCVector{T}(undef, n)
 Proper.workspace_complex_vector(::Type{<:AMDGPU.ROCArray}, ::Type{T}, n::Integer=0) where {T<:AbstractFloat} = AMDGPU.ROCVector{Complex{T}}(undef, n)
 Proper.workspace_matrix(::Type{<:AMDGPU.ROCArray}, ::Type{T}, ny::Integer=0, nx::Integer=0) where {T<:AbstractFloat} = AMDGPU.ROCMatrix{T}(undef, ny, nx)
@@ -104,16 +99,8 @@ function Proper._ensure_fft_plans!(
     return ws.forward_plan::ROCFFTFwdPlan2D{T}, ws.backward_plan::ROCFFTBwdPlan2D{T}
 end
 
-@inline Proper.ka_mask_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} = ny > 0 && nx > 0
-@inline Proper.ka_end_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} = ny > 0 && nx > 0
-@inline Proper.ka_shift_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} = ny > 0 && nx > 0
-@inline Proper.ka_geometry_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} = ny > 0 && nx > 0
-@inline Proper.ka_sampling_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} = ny > 0 && nx > 0
-@inline Proper.ka_cubic_grid_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} = ny > 0 && nx > 0
-@inline Proper.ka_rotate_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} = ny > 0 && nx > 0
-@inline Proper.ka_separable_phase_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} =
-    ny * nx >= Proper.KA_SEPARABLE_PHASE_MIN_ELEMS
-@inline Proper.ka_separable_qphase_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AMDGPU.ROCArray} =
-    real(eltype(A)) === Float64 && ny * nx >= Proper.KA_SEPARABLE_QPHASE_MIN_ELEMS
+@inline function Proper._is_exact_output_slice(out::AMDGPU.ROCMatrix{T}, stack::AMDGPU.ROCArray{T,3}, i::Integer) where {T}
+    return AMDGPU.device(out) == AMDGPU.device(stack) && Proper._is_dense_output_slice(out, stack, i)
+end
 
 end

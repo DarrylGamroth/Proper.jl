@@ -1,6 +1,6 @@
 name = "Proper"
 uuid = "0686a737-3bdd-44da-9bf7-6692cf630078"
-version = "0.4.4"
+version = "0.4.5"
 authors = ["Darryl Gamroth <dgamroth@rubus.ca>"]
 
 [deps]
@@ -35,7 +35,7 @@ Statistics = "1.10"
 SparseArrays = "1.10"
 Test = "1.10"
 Aqua = "0.8.16"
-julia = "1.10"
+julia = "1.13"
 
 [extras]
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"

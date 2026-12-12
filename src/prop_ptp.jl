@@ -34,7 +34,7 @@ function _prop_ptp_fft!(
 end
 
 function _prop_ptp_fft!(
-    ::PTPKAExecStyle,
+    ::Union{PTPKAExecStyle,PTPROCFFTExecStyle},
     wf::WaveFront,
     ctx::RunContext,
     ws::FFTWorkspace,
@@ -47,34 +47,11 @@ function _prop_ptp_fft!(
     f = prepare_fft_field!(ws, wf.field, ny, nx)
     pfft, pbfft = ensure_fft_plans!(ws, ny, nx, fft_planning_style(ctx))
     T = typeof(float(dx))
-    LinearAlgebra.mul!(f, pfft, f)
+    _device_fft!(fft_style(ctx), f, pfft)
     _apply_fft_quadratic_phase_ka!(f, kphase, T(dx), qphase_workspace(ctx), inv(T(n)))
-    LinearAlgebra.mul!(f, pbfft, f)
+    _device_fft!(fft_style(ctx), f, pbfft)
     ka_scale_field!(f, inv(T(n)))
-    wf.field = f
-    return wf
-end
-
-function _prop_ptp_fft!(
-    ::PTPROCFFTExecStyle,
-    wf::WaveFront,
-    ctx::RunContext,
-    ws::FFTWorkspace,
-    n::Int,
-    ny::Int,
-    nx::Int,
-    dx,
-    kphase,
-)
-    f = prepare_fft_field!(ws, wf.field, ny, nx)
-    pfft, pbfft = ensure_fft_plans!(ws, ny, nx, fft_planning_style(ctx))
-    T = typeof(float(dx))
-    pfft * f
-    _apply_fft_quadratic_phase_ka!(f, kphase, T(dx), qphase_workspace(ctx), inv(T(n)))
-    pbfft * f
-    ka_scale_field!(f, inv(T(n)))
-    wf.field = f
-    return wf
+    return _publish_device_fft!(wf, f)
 end
 
 function _prop_ptp_fft!(

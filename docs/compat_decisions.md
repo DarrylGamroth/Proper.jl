@@ -132,7 +132,7 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
 - Date: 2026-03-04
 - Status: Accepted
 - Decision:
-  - Minimum supported Julia: 1.10.
+  - D-0084 raises the original Julia 1.10 minimum to Julia 1.13.
   - Required CI: Linux CPU (parity + unit).
   - Optional CI: additional Julia version, macOS smoke, nightly GPU parity job.
   - Amendment (2026-07-14): CUDA integration targets CUDA.jl 6; CUDA.jl 5 is
@@ -1250,9 +1250,8 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
   - Shared GitHub-hosted runners vary enough that a percentile regression gate
     would conflate code changes with host placement and load.
 - Decision:
-  - Add a benchmark-only, exact-revision-pinned `HdrHistogram.jl` environment
-    and retain Julia-version-specific manifests outside the package runtime
-    dependency graph.
+  - Add a benchmark-only, exact-revision-pinned `HdrHistogram.jl` environment.
+    D-0084 replaces its Julia-version-specific manifests with a project source pin.
   - Measure the caller-owned, preallocated `PreparedRun` surface only after an
     allocating CPU oracle, target repeatability, output identity, and sampling
     checks pass.
@@ -1493,3 +1492,65 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
   qualification selects the policy; other devices retain ordinary arithmetic.
   Future devices require numerical and captured performance qualification.
   The application investigation records fitted-model and full-source evidence.
+
+## D-0082 — Centered output and device map updates
+
+Accepted 2026-12-11. This applies D-0052 and D-0057 to full and cropped
+outputs, device views and centered field updates.
+
+- Python 3.3.4 shifts the origin forward by ⌊n/2⌋ on each axis. To implement
+  that permutation by reading the source for each output, add ⌈n/2⌉ and wrap.
+  The old full and cropped paths used ⌊n/2⌋ for the read and displaced odd
+  axes by one sample. Centered input maps use the inverse permutation.
+- Apply the crop in centered coordinates. An extraction of one sample returns
+  the original origin. Python's unpatched floating-point slice bounds do not
+  define a usable crop, so the existing Julia integer bounds remain in force.
+- Preserve the device through supported wrappers. Require independent writable
+  elements and disjoint shift, output and interpolation buffers. Overlapping
+  field maps retain snapshot semantics. Mixed precision retains the existing
+  conversions. Single-point cubic sampling and physical pixel integration
+  reject GPU input through wrappers, consistent with dense device input.
+- GPU normalization precedes phase multiplication. Preserve the original
+  single-spacing spatial expression and separate frequency coordinates so
+  CUDA contracts the same terms as the prepared phase calculation.
+
+## D-0083 — GPU validation versions
+
+Accepted 2026-12-11. This replaces the validation pins in D-0079. Separate
+test environments now use CUDA 6.6.0 and AMDGPU 2.13.1 with KernelAbstractions
+0.10.9 and AcceleratedKernels 0.5.15. CUDA is the performance reference and
+AMDGPU verifies portability. Retain the package compatibility ranges for
+existing consumers. The GPU CI jobs explicitly select the prepared propagation
+and phase capture tests. See the [dispatch review](GPU_DISPATCH_REVIEW.md)
+for device and application evidence.
+
+With CUDA 6.6.0 on Julia 1.12.7, direct `CUDA.launch` allocated four 16-byte
+objects while reading the capture scope. The Proper wrapper allocated the
+same 64 bytes. D-0084 retires this Julia version and its allocation allowance.
+
+## D-0084 — Julia 1.13 minimum and CUDA graph launch allocations
+
+Accepted 2026-12-11. Proper, its auxiliary environments and CI now require
+Julia 1.13 or newer. This aligns the minimum with the SPIDERS, GPI2 and CAL2
+simulation environments. Existing Julia 1.10 through 1.12 environments
+must upgrade Julia to resolve this revision.
+
+Enforce the D-0077 zero-host-byte requirement after warmup on both forms
+of `launch_cuda_graph!`. Keep CUDA.jl in charge of stream ordering and memory
+ownership. Exclude synchronization from the allocation measurement.
+
+The latency environment pins the same HdrHistogram commit through `[sources]`
+in `bench/latency/Project.toml`. Its tests verify the resolved revision.
+The Julia 1.10 and 1.12 latency manifests are retired.
+
+## D-0085 — Serial FFT scratch and device-resident optical paths
+
+Accepted 2026-12-12. To bound capture memory, cuFFT.jl 6.6 plans share
+one work area per serial FFT workspace. Use separate contexts for concurrent
+work. The new `prop_begin!` overload combines centered amplitude and OPD
+for unit illumination. Scalar joins preserve order and precision across
+identity transforms. See the [GPU dispatch review](GPU_DISPATCH_REVIEW.md).
+
+[WFIRST CUDA](WFIRST_PHASEB_CONFIG_MATRIX.md) fixes the wavelength, optics
+and DM commands at preparation. Its FFT-order multiplier acts after entrance
+normalization. CPU defaults and Python parity thresholds are unchanged.

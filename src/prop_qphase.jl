@@ -82,11 +82,12 @@ end
     spacing_x::T,
     ws::QPhaseWorkspace{T},
     scale::T=one(T),
+    prescale=nothing,
 ) where {T<:AbstractFloat}
     ny, nx = size(field)
     xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
     ka_fill_fft_order_axis_phases!(xphase, yphase, k, spacing_y, spacing_x)
-    ka_apply_separable_phase!(field, xphase, yphase, scale)
+    ka_apply_separable_phase!(field, xphase, yphase, scale, prescale)
     return field
 end
 
@@ -103,8 +104,7 @@ end
         inv_dx = inv(T(nx) * dx)
         return _apply_separable_quadratic_phase_ka!(field, kphase, inv_dy, inv_dx, ws, scale)
     end
-    ka_scale_field!(field, scale)
-    ka_apply_frequency_phase!(field, kphase, dx)
+    ka_apply_frequency_phase!(field, kphase, dx, scale)
     return field
 end
 
@@ -116,16 +116,19 @@ end
     return wf
 end
 
-@inline function _prop_qphase_ka!(wf::WaveFront, c::Real, ctx::RunContext)
-    c == 0 && return wf
+@inline function _prop_qphase_ka!(wf::WaveFront, c::Real, ctx::RunContext, prescale=nothing)
+    if iszero(c)
+        prescale === nothing || ka_scale_field!(wf.field, prescale)
+        return wf
+    end
     T = float(real(eltype(wf.field)))
     k = pi / (wf.wavelength_m * float(c))
     dx = T(wf.sampling_m)
     ny, nx = size(wf.field)
     if ka_separable_qphase_enabled(typeof(wf.field), ny, nx)
-        _apply_separable_quadratic_phase_ka!(wf.field, k, dx, dx, qphase_workspace(ctx))
+        _apply_separable_quadratic_phase_ka!(wf.field, k, dx, dx, qphase_workspace(ctx), one(T), prescale)
     else
-        ka_apply_qphase!(wf.field, k, dx)
+        ka_apply_qphase!(wf.field, k, dx, prescale)
     end
     return wf
 end

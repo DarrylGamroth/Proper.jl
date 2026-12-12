@@ -234,8 +234,8 @@ using FFTW
 
         wf_wts_generic_pos = prop_begin(1.0, 500e-9, 16)
         wf_wts_generic_neg = prop_begin(1.0, 500e-9, 16)
-        @test Proper._prop_wts_fft_step!(Proper.GenericFFTStyle(), wf_wts_generic_pos, 0.01, 16, RunContext(wf_wts_generic_pos), Proper.FFTWorkspace(Float64)) === wf_wts_generic_pos
-        @test Proper._prop_wts_fft_step!(Proper.GenericFFTStyle(), wf_wts_generic_neg, -0.01, 16, RunContext(wf_wts_generic_neg), Proper.FFTWorkspace(Float64)) === wf_wts_generic_neg
+        @test Proper._signed_fft_step!(Proper.GenericFFTStyle(), wf_wts_generic_pos, 0.01, 16, RunContext(wf_wts_generic_pos), Proper.FFTWorkspace(Float64), nothing) === wf_wts_generic_pos
+        @test Proper._signed_fft_step!(Proper.GenericFFTStyle(), wf_wts_generic_neg, -0.01, 16, RunContext(wf_wts_generic_neg), Proper.FFTWorkspace(Float64), nothing) === wf_wts_generic_neg
 
         wf_stw = prop_begin(1.0, 500e-9, 16)
         wf_stw.reference_surface = Proper.SPHERICAL
@@ -245,8 +245,8 @@ using FFTW
 
         wf_stw_generic_pos = prop_begin(1.0, 500e-9, 16)
         wf_stw_generic_neg = prop_begin(1.0, 500e-9, 16)
-        @test Proper._prop_stw_fft_step!(Proper.GenericFFTStyle(), wf_stw_generic_pos, 0.01, 16, RunContext(wf_stw_generic_pos), Proper.FFTWorkspace(Float64)) === wf_stw_generic_pos
-        @test Proper._prop_stw_fft_step!(Proper.GenericFFTStyle(), wf_stw_generic_neg, -0.01, 16, RunContext(wf_stw_generic_neg), Proper.FFTWorkspace(Float64)) === wf_stw_generic_neg
+        @test Proper._signed_fft_step!(Proper.GenericFFTStyle(), wf_stw_generic_pos, 0.01, 16, RunContext(wf_stw_generic_pos), Proper.FFTWorkspace(Float64), 0.01) === wf_stw_generic_pos
+        @test Proper._signed_fft_step!(Proper.GenericFFTStyle(), wf_stw_generic_neg, -0.01, 16, RunContext(wf_stw_generic_neg), Proper.FFTWorkspace(Float64), -0.01) === wf_stw_generic_neg
 
         wf_fallback = prop_begin(1.0, 500e-9, 16)
         wf_fallback.reference_surface = Proper.PLANAR

@@ -212,7 +212,7 @@ function _prop_ellipse!(
     yc::Real,
     opts::EllipseOptions,
 )
-    return _prop_ellipse!(geometry_exec_style(typeof(image), size(image, 1), size(image, 2)), image, wf, xradius, yradius, xc, yc, opts)
+    return _prop_ellipse!(geometry_exec_style(image), image, wf, xradius, yradius, xc, yc, opts)
 end
 
 function _prop_ellipse(

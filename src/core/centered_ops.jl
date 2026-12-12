@@ -136,7 +136,7 @@ function copy_fft_order_resized!(out::AbstractMatrix{T}, input_image::AbstractMa
     return out
 end
 
-function shift_copy!(out::AbstractMatrix{T}, input::AbstractMatrix, sy::Integer, sx::Integer) where {T}
+function shift_copy!(out::AbstractMatrix{T}, input::AbstractMatrix, sy::Integer, sx::Integer, op::F=T) where {T,F}
     ny, nx = size(input)
     size(out) == (ny, nx) || throw(ArgumentError("shift output size must match input size"))
     0 <= sy <= ny || throw(ArgumentError("row shift must be within array bounds"))
@@ -148,16 +148,16 @@ function shift_copy!(out::AbstractMatrix{T}, input::AbstractMatrix, sy::Integer,
 
     @views begin
         if sy > 0 && sx > 0
-            out[1:top_h, 1:left_w] .= T.(input[(row_split + 1):ny, (col_split + 1):nx])
+            out[1:top_h, 1:left_w] .= op.(input[(row_split + 1):ny, (col_split + 1):nx])
         end
         if sy > 0 && sx < nx
-            out[1:top_h, (left_w + 1):nx] .= T.(input[(row_split + 1):ny, 1:col_split])
+            out[1:top_h, (left_w + 1):nx] .= op.(input[(row_split + 1):ny, 1:col_split])
         end
         if sy < ny && sx > 0
-            out[(top_h + 1):ny, 1:left_w] .= T.(input[1:row_split, (col_split + 1):nx])
+            out[(top_h + 1):ny, 1:left_w] .= op.(input[1:row_split, (col_split + 1):nx])
         end
         if sy < ny && sx < nx
-            out[(top_h + 1):ny, (left_w + 1):nx] .= T.(input[1:row_split, 1:col_split])
+            out[(top_h + 1):ny, (left_w + 1):nx] .= op.(input[1:row_split, 1:col_split])
         end
     end
     return out

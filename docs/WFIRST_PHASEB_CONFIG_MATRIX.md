@@ -25,6 +25,49 @@ the standalone `WFIRSTPhaseBProper` reference-model module instead of using raw 
 internal compatibility detail needed to keep Julia field placement and parity
 metrics aligned with the Python executable baseline.
 
+## CUDA graph execution
+
+Use the repository root, the `test/cuda` environment and the same Phase B
+assets as the CPU matrix. Set `WFIRST_PHASEB_DATA_ROOT` before including the
+reference module if the assets are outside the default cache.
+
+```julia
+using CUDA, Proper
+include("reference_models/wfirst_phaseb_proper/__init__.jl")
+using .WFIRSTPhaseBProper
+
+CUDA.allowscalar(false)
+case = phaseb_case_definitions()["full_spc_spec_long"]
+path = prepare_phaseb_device(CUDA.CuMatrix{ComplexF64}, case, 2)
+output, sampling_m = run_phaseb_device!(path)
+graph = prepare_cuda_graph(run_phaseb_device!, path; warmup=1)
+
+fill!(path.entrance_multiplier, 0.8 + 0.3im)
+launch_cuda_graph!(graph)
+intensity = abs2.(output)  # consumed on the same stream
+```
+
+The index selects one wavelength. Preparation reads the fixed optics,
+normalizes the entrance on the host, uploads the prepared samples and
+warms the device plans. Update the complex FFT-order multiplier in place.
+Unity restores the original field. The multiplier acts after normalization,
+so its amplitude changes throughput. Each launch overwrites `path.output`.
+Synchronize before accessing results from another stream or the host.
+
+Use separate paths for different wavelengths, optical settings, DM commands,
+grids or concurrent executions. Stage timers are unavailable during device
+preparation. The existing `prepare_phaseb_models` and `run_phaseb_case` keep
+their CPU behavior. The CUDA path uses the same full and compact prescriptions.
+
+The CUDA suite includes synthetic pupil and shaped-pupil matrix Fourier
+transform tests. With the FITS data present, compare real cases at every
+wavelength against the CPU path. Select a comma-separated list or `all`.
+
+```bash
+PROPER_WFIRST_CUDA_CASES=compact_hlc,full_spc_spec_long \
+  julia --project=test/cuda test/test_wfirst_device.jl
+```
+
 ## Standard Verification
 
 Run the representative parity matrix without timing loops:

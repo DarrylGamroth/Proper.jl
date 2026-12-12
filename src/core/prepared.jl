@@ -91,8 +91,8 @@ Launch a [`PreparedCUDAGraph`](@ref) asynchronously and return `prepared`.
 Without an explicit CUDA stream, the currently active stream is used. Work
 subsequently enqueued on the same stream observes the graph's output without a
 host synchronization. Synchronize only at a required host completion boundary.
-The warmed launch path has a zero-host-allocation contract on supported CUDA.jl
-6 configurations.
+After warmup, launching on the current stream or an explicit stream allocates
+zero host bytes. Synchronization is measured separately.
 """
 function launch_cuda_graph! end
 

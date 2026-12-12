@@ -37,6 +37,7 @@ makedocs(
         "Maintainer Reference" => [
             "Porting Checklist" => "PORTING_CHECKLIST.md",
             "GPU Implementation" => "GPU_IMPLEMENTATION_PLAN.md",
+            "GPU Dispatch Review" => "GPU_DISPATCH_REVIEW.md",
             "WFIRST Phase B Matrix" => "WFIRST_PHASEB_CONFIG_MATRIX.md",
             "Historical Parity Closure" => "PARITY_CLOSURE.md",
             "Historical Semantic Reconciliation" => "SEMANTIC_RECONCILIATION.md",

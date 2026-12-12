@@ -1,3 +1,89 @@
+@inline _device_fft!(::CUFFTStyle, field, plan) = LinearAlgebra.mul!(field, plan, field)
+@inline _device_fft!(::ROCFFTStyle, field, plan) = plan * field
+
+@inline function _publish_device_fft!(wf::WaveFront{T,A}, field) where {T,A}
+    # Dense wavefronts reuse the plan buffer. A wrapped field must keep its
+    # original storage and cannot be rebound to the dense scratch matrix.
+    if field isa A
+        wf.field = field
+    else
+        copyto!(wf.field, field)
+    end
+    return wf
+end
+
+# Both transforms normalize the signed FFT by 1/n. Only STW applies
+# curvature after the transform, at the updated sampling.
+@inline function _signed_fft_step!(
+    ::FFTWStyle,
+    wf::WaveFront{T,<:StridedMatrix{Complex{T}}},
+    d::T,
+    n::Int,
+    ctx::RunContext,
+    ws::FFTWorkspace{T},
+    curvature,
+) where {T<:AbstractFloat}
+    ny, nx = size(wf.field)
+    f = prepare_fft_field!(ws, wf.field, ny, nx)
+    pfft, pbfft = ensure_fft_plans!(ws, ny, nx, fft_planning_style(ctx))
+    padded = _padded_propagation_ffts!(ws, pfft, pbfft)
+
+    if d >= zero(T)
+        _propagation_fft!(f, pfft, padded)
+    else
+        _propagation_fft!(f, pbfft, padded)
+    end
+
+    # Match legacy normalization: both branches scale by 1/n.
+    rmul!(f, inv(T(n)))
+    wf.field = f
+    return curvature === nothing ? wf : prop_qphase(wf, curvature, ctx)
+end
+
+@inline function _signed_fft_step!(
+    style::Union{CUFFTStyle,ROCFFTStyle},
+    wf::WaveFront{T},
+    d::Real,
+    n::Int,
+    ctx::RunContext,
+    ws::FFTWorkspace,
+    curvature,
+) where {T}
+    ny, nx = size(wf.field)
+    f = prepare_fft_field!(ws, wf.field, ny, nx)
+    forward, backward = ensure_fft_plans!(ws, ny, nx, fft_planning_style(ctx))
+    if d >= 0
+        _device_fft!(style, f, forward)
+    else
+        _device_fft!(style, f, backward)
+    end
+    _publish_device_fft!(wf, f)
+    if curvature === nothing
+        ka_scale_field!(wf.field, inv(T(n)))
+        return wf
+    end
+    return _prop_qphase_ka!(wf, curvature, ctx, inv(T(n)))
+end
+
+@inline function _signed_fft_step!(
+    ::FFTStyle,
+    wf::WaveFront,
+    d::Real,
+    n::Int,
+    ctx::RunContext,
+    ::FFTWorkspace,
+    curvature,
+)
+    if d >= 0
+        f = fft(wf.field) ./ length(wf.field)
+        wf.field .= f .* n
+    else
+        invf = ifft(wf.field) .* length(wf.field)
+        wf.field .= invf ./ n
+    end
+    return curvature === nothing ? wf : prop_qphase(wf, curvature, ctx)
+end
+
 """
     PreparedPropagation
 
@@ -321,6 +407,15 @@ end
 # Join adjacent transforms while their scratch remains in raw FFT order.
 # Each arithmetic step matches an unpack followed by the next pack. The shifted
 # multiplier is read at the corresponding centered coordinate, including odd n.
+Base.@propagate_inbounds function _propagation_join_value(value, after, scale, gain,
+    input_multiplier, before, y, x, sy, sx, ny, nx)
+    value *= scale
+    value = isempty(after) ? value : value * _propagation_phase(after,y,x,ny,nx)
+    value *= gain
+    value = _propagation_input(value, input_multiplier, sy, sx)
+    return isempty(before) ? value : value * _propagation_phase(before,y,x,ny,nx)
+end
+
 @kernel function _propagation_join_kernel!(field, after, scale, output_multiplier,
     input_multiplier, before, shift)
     y, x = @index(Global, NTuple)
@@ -329,13 +424,28 @@ end
         sy, sx = y + shift, x + shift
         sy > ny && (sy -= ny)
         sx > nx && (sx -= nx)
-        @inbounds begin
-            value = field[y,x] * scale
-            value = isempty(after) ? value : value * _propagation_phase(after,y,x,ny,nx)
-            value *= output_multiplier
-            value = _propagation_input(value, input_multiplier, sy, sx)
-            field[y,x] = isempty(before) ? value : value * _propagation_phase(before,y,x,ny,nx)
-        end
+        @inbounds field[y,x] = _propagation_join_value(field[y,x], after, scale,
+            output_multiplier, input_multiplier, before, y, x, sy, sx, ny, nx)
+    end
+end
+
+@inline _propagation_join_values(value, ::Tuple{}, y, x, sy, sx, ny, nx) = value
+Base.@propagate_inbounds function _propagation_join_values(value, joins::Tuple, y, x, sy, sx, ny, nx)
+    after, scale, gain, input, before = first(joins)
+    # Carry field precision across each boundary where a single join would store.
+    next_value = convert(typeof(value),
+        _propagation_join_value(value, after, scale, gain, input, before, y, x, sy, sx, ny, nx))
+    return _propagation_join_values(next_value, Base.tail(joins), y, x, sy, sx, ny, nx)
+end
+
+@kernel function _propagation_fused_joins_kernel!(field, joins, shift)
+    y, x = @index(Global, NTuple)
+    ny, nx = size(field)
+    if y <= ny && x <= nx
+        sy, sx = y + shift, x + shift
+        sy > ny && (sy -= ny)
+        sx > nx && (sx -= nx)
+        @inbounds field[y,x] = _propagation_join_values(field[y,x], joins, y, x, sy, sx, ny, nx)
     end
 end
 
@@ -345,8 +455,8 @@ end
         output_multipliers=map(_ -> 1, transforms))
 
 Execute adjacent prepared transforms using the same FFT scratch. This
-preserves each transform's multiplications and scaling, while combining each
-output mapping and following input mapping into one raw-order field pass.
+preserves each transform's multiplications and scaling and combines successive
+input and output mappings into raw-order field passes between FFTs.
 An input multiplier may be a tuple of sampled multipliers, applied in order.
 The outer input/output multiplier collections must be tuples.
 Input/output and scratch contracts are the same as the single-transform method.
@@ -367,42 +477,68 @@ function propagate!(out, transforms::Tuple{P,Vararg{P}}, input; centered::Bool=f
         initial.before,shift;ndrange=size(input))
     _propagation_fft!(initial)
     _propagation_continue!(out,initial,Base.tail(transforms),Base.tail(input_multipliers),
-        output_multipliers,centered,shift)
+        output_multipliers,shift,())
     return out
 end
 
-@inline function _propagation_continue!(out,previous,::Tuple{},::Tuple{},gains,centered,shift)
-    _propagation_unpack_kernel!(get_backend(previous.field),(16,16))(
-        out,previous.field,previous.after,previous.scale,eltype(out)(first(gains)),
-        centered ? cld(size(previous.field,1),2) : 0;ndrange=size(out))
+@inline _propagation_gain(field, ::Nothing) = one(eltype(field))
+@inline _propagation_gain(field, gains::Tuple) = eltype(field)(first(gains))
+@inline _next_propagation_gains(::Nothing) = nothing
+@inline _next_propagation_gains(gains::Tuple) = Base.tail(gains)
+
+@inline _launch_propagation_joins!(field, ::Tuple{}, shift) = nothing
+@inline function _launch_propagation_joins!(field, joins::Tuple{Tuple}, shift)
+    after, scale, gain, input, before = first(joins)
+    _propagation_join_kernel!(get_backend(field),(16,16))(
+        field,after,scale,gain,input,before,shift;ndrange=size(field))
     return nothing
 end
-@inline function _propagation_continue!(out,previous,remaining::Tuple,inputs,gains,centered,shift)
-    next=first(remaining)
-    _propagation_join_kernel!(get_backend(previous.field),(16,16))(
-        previous.field,previous.after,previous.scale,eltype(out)(first(gains)),
-        first(inputs),next.before,shift;ndrange=size(out))
-    _propagation_fft!(next)
-    return _propagation_continue!(out,next,Base.tail(remaining),Base.tail(inputs),
-        Base.tail(gains),centered,shift)
+@inline function _launch_propagation_joins!(field, joins::Tuple, shift)
+    _propagation_fused_joins_kernel!(get_backend(field),(16,16))(
+        field,joins,shift;ndrange=size(field))
+    return nothing
 end
 
-# Parallel writes require fixed storage with independent elements. Backend and
-# shape agreement alone also admit sparse storage and repeated-index views.
-function _check_propagation_output(out::StridedMatrix)
-    all(d -> size(out,d) <= 1 || !iszero(stride(out,d)), 1:2) ||
-        throw(ArgumentError("prepared propagation output requires independent writable elements"))
+# Only identity transforms permit another join to use the current pass. Cap the
+# group at three to bound the number of specialized kernel arguments and work.
+# Keep recursive calls out of line so schedules do not inline every grouping.
+@noinline function _propagation_continue!(destination, previous, remaining::Tuple, inputs, gains, shift, pending)
+    next = first(remaining)
+    field = previous.field
+    joins = (pending..., (previous.after, previous.scale, _propagation_gain(field, gains), first(inputs), next.before))
+    if next.direction != 0 || length(joins) == 3
+        _launch_propagation_joins!(field, joins, shift)
+        _propagation_fft!(next)
+        return _propagation_continue!(destination, next, Base.tail(remaining), Base.tail(inputs),
+            _next_propagation_gains(gains), shift, ())
+    end
+    return _propagation_continue!(destination, next, Base.tail(remaining), Base.tail(inputs),
+        _next_propagation_gains(gains), shift, joins)
+end
+
+@inline function _propagation_continue!(out, previous, ::Tuple{}, ::Tuple{}, gains::Tuple, shift, pending)
+    field = previous.field
+    _launch_propagation_joins!(field, pending, shift)
+    output_shift = iszero(shift) ? 0 : size(field,1) - shift
+    _propagation_unpack_kernel!(get_backend(field),(16,16))(
+        out,field,previous.after,previous.scale,_propagation_gain(field, gains),output_shift;ndrange=size(out))
     return nothing
 end
-_check_propagation_output(out) =
-    throw(ArgumentError("prepared propagation output requires dense or strided storage"))
+
+@inline function _propagation_continue!(terminal, previous, ::Tuple{}, ::Tuple{}, ::Nothing, shift, pending)
+    tail, empty = terminal
+    field = previous.field
+    joins = (pending..., (previous.after, previous.scale, one(eltype(field)), tail, empty))
+    _launch_propagation_joins!(field, joins, shift)
+    return nothing
+end
 
 function _check_propagation_fields(out, input, p)
     size(out) == size(input) == size(p.field) || throw(DimensionMismatch("prepared propagation field shapes differ"))
     Base.require_one_based_indexing(out, input)
     eltype(out) === eltype(input) === eltype(p.field) ||
         throw(ArgumentError("prepared propagation field precisions differ"))
-    _check_propagation_output(out)
+    _check_parallel_output(out)
     typeof(get_backend(out)) === typeof(get_backend(input)) === typeof(get_backend(p.field)) ||
         throw(ArgumentError("prepared propagation field backends differ"))
     (Base.mightalias(out, p.field) || Base.mightalias(input, p.field)) &&
@@ -439,21 +575,6 @@ function _propagate_inplace!(prepared::Tuple{P,Vararg{P}},inputs::Tuple,tail::Tu
             field,field,first(inputs),initial.before,0;ndrange=size(field))
     end
     _propagation_fft!(initial)
-    _propagate_inplace_continue!(initial,Base.tail(prepared),Base.tail(inputs),tail,empty)
+    _propagation_continue!((tail,empty),initial,Base.tail(prepared),Base.tail(inputs),nothing,0,())
     return field
-end
-@inline function _propagate_inplace_continue!(previous,remaining::Tuple,inputs,tail,empty)
-    next=first(remaining);field=previous.field
-    _propagation_join_kernel!(get_backend(field),(16,16))(
-        field,previous.after,previous.scale,one(eltype(field)),first(inputs),next.before,0;ndrange=size(field))
-    _propagation_fft!(next)
-    return _propagate_inplace_continue!(next,Base.tail(remaining),Base.tail(inputs),tail,empty)
-end
-@inline function _propagate_inplace_continue!(previous,::Tuple{},::Tuple{},tail,empty)
-    field=previous.field
-    # No next before phase follows the final ordered tail multipliers.
-    _propagation_join_kernel!(get_backend(field),(16,16))(
-        field,previous.after,previous.scale,one(eltype(field)),tail,empty,0;
-        ndrange=size(field))
-    return nothing
 end

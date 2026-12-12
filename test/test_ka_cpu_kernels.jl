@@ -111,9 +111,9 @@ end
 
     src = reshape(ComplexF32.(1:64), 8, 8)
     outc = zeros(ComplexF32, 4, 4)
-    @test Proper.ka_copy_shifted_complex!(outc, src, 2, 2) === outc
+    @test Proper.ka_copy_centered!(outc, src, identity, 2, 2) === outc
     outi = zeros(Float32, 4, 4)
-    @test Proper.ka_copy_shifted_intensity!(outi, src, 2, 2) === outi
+    @test Proper.ka_copy_centered!(outi, src, abs2, 2, 2) === outi
 
     shifted = zeros(Float32, 8, 8)
     @test Proper.ka_shift_copy!(shifted, Float32.(reshape(1:64, 8, 8)), 2, 3) === shifted
@@ -240,12 +240,13 @@ end
     @test 0 < sum(rounded) < length(rounded)
 
     table = zeros(Float32, 8, Proper.SZOOM_K)
-    @test Proper.ka_szoom_table!(table, 1.2f0, 8, Proper.SZOOM_K, Proper.SZOOM_DK) === table
+    second_table = similar(table)
+    @test Proper.ka_szoom_tables!(table, second_table, 1.2f0, Proper.SZOOM_K, Proper.SZOOM_DK) === (table, second_table)
     tablex = zeros(Float32, 8, Proper.SZOOM_K)
     tabley = zeros(Float32, 6, Proper.SZOOM_K)
     @test Proper.ka_szoom_tables!(tablex, tabley, 1.2f0, Proper.SZOOM_K, Proper.SZOOM_DK) === (tablex, tabley)
     zout = zeros(Float32, 8, 8)
-    @test Proper.ka_szoom_apply!(zout, image, table, 1.2f0) === zout
+    @test Proper.ka_szoom_apply!(zout, image, table, second_table, 1.2f0) === zout
     @test zout ≈ prop_szoom(image, 1.2f0, 8)
 
     zrect = zeros(Float32, 6, 8)

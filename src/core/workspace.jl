@@ -4,8 +4,6 @@
 @inline workspace_complex_vector(::Type{A}, ::Type{T}, n::Integer=0) where {A<:AbstractArray,T<:AbstractFloat} =
     Vector{Complex{T}}(undef, n)
 
-@inline workspace_backend_array_type(::Type{A}) where {A<:AbstractArray} = A
-
 @inline workspace_matrix(::Type{A}, ::Type{T}, ny::Integer=0, nx::Integer=0) where {A<:AbstractArray,T<:AbstractFloat} =
     Matrix{T}(undef, ny, nx)
 
@@ -46,6 +44,8 @@ end
 InterpWorkspace(::Type{T}=Float64) where {T<:AbstractFloat} = InterpWorkspace(Matrix, T)
 
 function InterpWorkspace(::Type{A}, ::Type{T}=Float64) where {A<:AbstractArray,T<:AbstractFloat}
+    P = workspace_backend_array_type(A)
+    P === A || return InterpWorkspace(P, T)
     xcoords = workspace_vector(A, T, 0)
     ycoords = workspace_vector(A, T, 0)
     return InterpWorkspace{T,typeof(xcoords),typeof(ycoords)}(xcoords, ycoords)
@@ -77,6 +77,8 @@ end
 MaskWorkspace(::Type{T}=Float64) where {T<:AbstractFloat} = MaskWorkspace(Matrix, T)
 
 function MaskWorkspace(::Type{A}, ::Type{T}=Float64) where {A<:AbstractArray,T<:AbstractFloat}
+    P = workspace_backend_array_type(A)
+    P === A || return MaskWorkspace(P, T)
     mask = workspace_matrix(A, T, 0, 0)
     # Polygon/irregular-vertex setup still runs on the host, so these remain
     # CPU vectors even when the reusable mask buffer itself is backend-native.
@@ -177,6 +179,8 @@ function FFTWorkspace(::Type{T}=Float64) where {T<:AbstractFloat}
 end
 
 function FFTWorkspace(::Type{A}, ::Type{T}=Float64) where {A<:AbstractArray,T<:AbstractFloat}
+    P = workspace_backend_array_type(A)
+    P === A || return FFTWorkspace(P, T)
     rho2 = workspace_matrix(A, T, 0, 0)
     scratch = workspace_complex_matrix(A, T, 0, 0)
     real_scratch = workspace_matrix(A, T, 0, 0)
@@ -456,6 +460,8 @@ end
 SamplingWorkspace(::Type{T}=Float64) where {T<:AbstractFloat} = SamplingWorkspace(Matrix, T)
 
 function SamplingWorkspace(::Type{A}, ::Type{T}=Float64) where {A<:AbstractArray,T<:AbstractFloat}
+    P = workspace_backend_array_type(A)
+    P === A || return SamplingWorkspace(P, T)
     tablex = workspace_matrix(A, T, 0, 0)
     tabley = workspace_matrix(A, T, 0, 0)
     return SamplingWorkspace{T,typeof(tablex),typeof(tabley)}(tablex, tabley)
@@ -479,6 +485,8 @@ end
 QPhaseWorkspace(::Type{T}=Float64) where {T<:AbstractFloat} = QPhaseWorkspace(Matrix, T)
 
 function QPhaseWorkspace(::Type{A}, ::Type{T}=Float64) where {A<:AbstractArray,T<:AbstractFloat}
+    P = workspace_backend_array_type(A)
+    P === A || return QPhaseWorkspace(P, T)
     xphase = workspace_complex_vector(A, T, 0)
     yphase = workspace_complex_vector(A, T, 0)
     return QPhaseWorkspace{T,typeof(xphase),typeof(yphase)}(xphase, yphase)
@@ -512,6 +520,8 @@ end
 ProperWorkspace(::Type{T}=Float64) where {T<:AbstractFloat} = ProperWorkspace(Matrix, T)
 
 function ProperWorkspace(::Type{A}, ::Type{T}=Float64) where {A<:AbstractArray,T<:AbstractFloat}
+    P = workspace_backend_array_type(A)
+    P === A || return ProperWorkspace(P, T)
     interp = InterpWorkspace(A, T)
     mask = MaskWorkspace(A, T)
     fft = FFTWorkspace(A, T)

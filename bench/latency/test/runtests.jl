@@ -1,4 +1,5 @@
 using HdrHistogram
+import Pkg
 using Test
 
 include(joinpath(@__DIR__, "..", "..", "common", "latency_histogram.jl"))
@@ -23,16 +24,8 @@ end
     @test config.percentiles == [50.0, 90.0, 99.0, 99.9]
     @test pkgversion(HdrHistogram) == v"0.4.0"
 
-    for version in ("1.10", "1.12")
-        manifest = read(
-            joinpath(@__DIR__, "..", "Manifest-v$(version).toml"),
-            String,
-        )
-        @test occursin(
-            "repo-rev = \"$(BenchLatency.HDRHISTOGRAM_SOURCE_REVISION)\"",
-            manifest,
-        )
-    end
+    histogram = Pkg.dependencies()[Base.PkgId(HdrHistogram).uuid]
+    @test histogram.git_revision == BenchLatency.HDRHISTOGRAM_SOURCE_REVISION
 
     @test_throws ArgumentError LatencyConfig(samples_per_run=0)
     @test_throws ArgumentError LatencyConfig(repetitions=0)

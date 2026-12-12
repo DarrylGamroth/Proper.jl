@@ -29,6 +29,82 @@ function check_inplace_propagation(array,synchronize;capture=nothing,replay=noth
             @test Array(first(plans).field)==Array(retained)
         end
     end
+    check_consecutive_propagation_joins(array,synchronize;capture,replay)
+end
+
+function check_consecutive_propagation_joins(array, synchronize; capture=nothing, replay=nothing)
+    @testset "Consecutive prepared propagation joins $array" begin
+        for T in (Float32, Float64), n in (7,8)
+            host = Complex{T}[complex(sin(T(.2y+.1x)),cos(T(.1y-.3x))) for y in 1:n, x in 1:n]
+            input = array(host)
+            mask = array(Complex{T}[complex(T(.8+.01y),T(.02x)) for y in 1:n, x in 1:n])
+            edge = array(T[.55+.01y+.02x for y in 1:n, x in 1:n])
+            wf = WaveFront(copy(input), T(1.6e-6), T(4e-5), zero(T), one(T))
+            ctx = RunContext(wf)
+            stw = Proper.prepare_propagation(wf,T(.009),ctx;kind=:stw)
+            wts = Proper.prepare_propagation(wf,T(-.013),ctx;kind=:wts)
+            ptp = Proper.prepare_propagation(wf,T(-.004),ctx;kind=:ptp)
+            identity = Proper.prepare_propagation(wf,zero(T),ctx;kind=:ptp)
+            # Cover full groups, a run longer than the group cap, required FFTs,
+            # and identity transforms adjacent to the terminal raw join.
+            plans = (stw,identity,identity,wts,ptp,identity,identity,identity,identity,stw,identity,identity)
+            inputs = ((edge,mask),(mask,edge),(),(edge,mask),(),(mask,edge),(),(edge,mask),(),(),(mask,edge),(edge,mask))
+            gains = ntuple(i -> Complex{T}(T(.6+.03i),T((-1)^i*.11)),length(plans))
+            tail = (mask,edge)
+            field = stw.field
+            empty = similar(field,0,0)
+            out = similar(field)
+            reference = similar(field)
+            backend = KernelAbstractions.get_backend(field)
+            pack = Proper._propagation_pack_kernel!(backend,(16,16))
+            join = Proper._propagation_join_kernel!(backend,(16,16))
+            unpack = Proper._propagation_unpack_kernel!(backend,(16,16))
+
+            # Explicit single-join execution retains every original store.
+            function unfused!(raw, shift)
+                pack(field,input,first(inputs),stw.before,shift;ndrange=size(field))
+                Proper._propagation_fft!(stw)
+                for i in 1:length(plans)-1
+                    previous, next = plans[i], plans[i+1]
+                    gain = raw ? one(Complex{T}) : gains[i]
+                    join(field,previous.after,previous.scale,gain,inputs[i+1],next.before,shift;ndrange=size(field))
+                    Proper._propagation_fft!(next)
+                end
+                previous = last(plans)
+                if raw
+                    join(field,previous.after,previous.scale,one(Complex{T}),tail,empty,0;ndrange=size(field))
+                    copyto!(reference,field)
+                else
+                    output_shift = iszero(shift) ? 0 : cld(n,2)
+                    unpack(reference,field,previous.after,previous.scale,last(gains),output_shift;ndrange=size(field))
+                end
+            end
+
+            for raw in (false,true), centered in (raw ? (false,) : (false,true))
+                operation() = if raw
+                    field .= input
+                    Proper._propagate_inplace!(plans,inputs,tail,empty)
+                else
+                    Proper.propagate!(out,plans,input;centered,input_multipliers=inputs,output_multipliers=gains)
+                end
+                actual = raw ? field : out
+                shift = centered ? fld(n,2) : 0
+                unfused!(raw,shift)
+                operation()
+                synchronize()
+                @test isequal(Array(actual),Array(reference))
+                capture === nothing && continue
+                graph = capture(operation)
+                for update in (reverse(host;dims=1),host)
+                    copyto!(input,array(update))
+                    unfused!(raw,shift)
+                    replay(graph)
+                    synchronize()
+                    @test isequal(Array(actual),Array(reference))
+                end
+            end
+        end
+    end
 end
 
 function check_propagation_observer()

@@ -28,6 +28,9 @@ using .WFIRSTPhaseBProper
     mout = Matrix{ComplexF64}(undef, 4, 4)
     WFIRSTPhaseBProper.phaseb_mft2!(mout, c, plan)
     @test mout ≈ m
+    wide = WFIRSTPhaseBProper.prepare_phaseb_mft_plan(4, big"0.1", 2.0, 4, -1)
+    @test wide.right isa Matrix{ComplexF64}
+    @test WFIRSTPhaseBProper.phaseb_mft2!(mout, c, wide) ≈ m
     let field_in = c, dout = 0.1, D = 2.0, nout = 4, direction = -1
         nfield_in = size(field_in, 2)
         x = (collect(0:(nfield_in - 1)) .- (nfield_in ÷ 2))

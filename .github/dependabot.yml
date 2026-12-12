@@ -26,6 +26,7 @@ updates:
       - dependency-name: "HdrHistogram"
       # Standard libraries are updated with Julia, not independently by Pkg.
       - dependency-name: "LinearAlgebra"
+      - dependency-name: "Pkg"
       - dependency-name: "Random"
       - dependency-name: "Serialization"
       - dependency-name: "SHA"

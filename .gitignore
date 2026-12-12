@@ -1,6 +1,5 @@
 Manifest.toml
-!bench/latency/Manifest-v1.10.toml
-!bench/latency/Manifest-v1.12.toml
+Manifest-v*.toml
 __pycache__/
 .cache/
 .ci-cache/

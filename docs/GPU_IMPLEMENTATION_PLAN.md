@@ -6,16 +6,18 @@ This document is the current maintainer tracker for GPU-facing work in
 
 ## Current Contract
 
-Dependency selectors remain backend-specific: `test/cuda/Project.toml` pins
-CUDA 6.4.2 / KernelAbstractions 0.9.45 / AcceleratedKernels 0.4.3, while
-`test/amdgpu/Project.toml` pins AMDGPU 2.9.2 / KernelAbstractions 0.10.1 /
-AcceleratedKernels 0.5.11. Library compatibility admits both cohorts; it does
-not qualify CUDA on KernelAbstractions 0.10 or establish latency results.
-See [D-0079](compat_decisions.md#d-0079-separate-accelerator-dependency-cohorts).
+CUDA is the reference implementation. AMDGPU exercises portability. The
+separate test environments pin CUDA 6.6.0 and AMDGPU 2.13.1, both with
+KernelAbstractions 0.10.9 and AcceleratedKernels 0.5.15. The package retains
+the broader compatibility ranges and both reduction APIs from
+[D-0079](compat_decisions.md#D-0079:-Separate-Accelerator-Dependency-Cohorts).
+The [dispatch review](GPU_DISPATCH_REVIEW.md) records the observed graph
+sizes and the limits of the hardware checks.
 
 - CUDA and AMDGPU are optional package extensions.
-- GPU performance work targets shared `Proper.jl` propagation and helper paths,
-  not WFIRST-specific reference-model code.
+- GPU performance work targets shared `Proper.jl` propagation and helper paths.
+  The optional [WFIRST Phase B CUDA path](WFIRST_PHASEB_CONFIG_MATRIX.md)
+  uses those primitives in the standalone reference module.
 - The intended performance surface is explicit `RunContext` plus mutating `!`
   APIs after warmup.
 - Allocating convenience wrappers remain valid user APIs, but are not the
@@ -24,6 +26,14 @@ See [D-0079](compat_decisions.md#d-0079-separate-accelerator-dependency-cohorts)
   boundaries as explicit.
 
 ## Completed Work
+- cuFFT.jl 6.6 forward and backward plans share one context-owned work area
+- unit illumination, centered amplitude and OPD form the entrance in one pass
+- prepared scalar trains combine consecutive joins across identity transforms
+- compact and full WFIRST Phase B paths support fixed-wavelength CUDA replay
+- same-precision disjoint device maps combine centered reads and field updates
+- centered output combines conversion, shifting and cropping in a single kernel
+- signed WTS/STW FFT execution shares one implementation, with normalization
+  fused into the following GPU phase when present
 - backend traits route CPU, CUDA, AMDGPU, FFT, interpolation, and shift behavior
 - CUDA and AMDGPU extensions provide backend-native propagation workspaces
 - warmed propagation allocation gates cover core GPU propagation operations
@@ -37,8 +47,9 @@ See [D-0079](compat_decisions.md#d-0079-separate-accelerator-dependency-cohorts)
   HdrHistogram logs
 - prepared vector-of-runs execution supports multi-wavelength throughput
 - explicit `Float32` prepared execution is documented and benchmarked
-- optional CUDA Graph preparation can capture and asynchronously replay a whole
-  allocation-stable prepared optical call with zero host allocation per launch
+- optional [CUDA Graph preparation](PREPARED_EXECUTION_GUIDE.md#CUDA-Graph-Execution)
+  can capture and asynchronously replay a prepared optical call with zero
+  host bytes per warmed launch on the current or an explicit stream
 - optional HIP Graph preparation can capture and asynchronously replay warmed
   ROCFFT optical paths, including distinct-stream launch and same-stream
   downstream ordering, with zero host allocation per launch on AMDGPU.jl 2.8+
@@ -120,9 +131,13 @@ equivalence before timing, and include device synchronization in GPU samples.
 See [`LATENCY_BENCHMARKING.md`](LATENCY_BENCHMARKING.md) for the full load model,
 percentile support rule, and artifact contract.
 
-The current local hardware validates the AMDGPU lane. CUDA hardware is not
-available on this machine, so CUDA remains availability-gated and must be
-revalidated on a CUDA runner before making current device-specific claims.
+Run the hardware suites in their respective instantiated test environments.
+The backend argument enables the prepared propagation and phase replay tests.
+
+```bash
+julia --startup-file=no --project=test/cuda test/runtests.jl --cuda
+julia --startup-file=no --project=test/amdgpu test/runtests.jl --amdgpu
+```
 
 For Python-baseline parity plus the full Python-vs-Julia benchmark lane, run:
 

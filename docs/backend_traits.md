@@ -15,8 +15,8 @@ Define stable trait-dispatched interfaces for array backends and computational k
 - [x] Draft pre-filled from proposed defaults
 - [x] Trait interfaces frozen
 - [x] Implementations registered for current CPU baseline and context-routed interpolation/propagation paths
-- [x] CUDA package extension registers `CuArray` backend, FFT, and KA kernel traits without making `CUDA.jl` a hard dependency
-- [x] AMDGPU package extension registers `ROCArray` backend, rocFFT, and KA kernel traits without making `AMDGPU.jl` a hard dependency
+- [x] CUDA extension registers `CuArray`, cuFFT and device storage
+- [x] AMDGPU extension registers `ROCArray`, rocFFT and device storage
 
 ## 1. Trait Model
 Trait families:
@@ -82,6 +82,17 @@ Semantics:
   - additional backends such as oneAPI or Metal may be added without an API
     break if they satisfy the trait contracts
 
+The two extensions share the nonempty-grid kernel policy. The backend and FFT
+traits follow the underlying storage of views, transposes, adjoints, reshapes,
+reinterpretations and dimension permutations. This identifies where data lives.
+Each operation still determines which layouts it can consume.
+
+Device outputs for shifts, interpolation and centered readout must be dense
+or strided, with independent writable elements and disjoint inputs. A live
+strided wavefront view keeps its parent storage, so ordinary propagation must
+write the FFT result back into the view. Prefer a dense wavefront that reuses
+FFT scratch for repeated graph execution.
+
 ## 4. Honest Support Matrix
 
 This section describes the current user-facing GPU support surface. It is meant
@@ -105,6 +116,7 @@ of silently falling back to the host.
   - `prop_add_phase`
   - `prop_multiply`
   - `prop_divide`
+  - `prop_add_wavefront`
 - FITS map application surface after promotion to the wavefront backend:
   - `prop_readmap`
   - `prop_errormap`

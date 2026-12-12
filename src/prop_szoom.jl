@@ -152,6 +152,9 @@ function _prop_szoom!(
     mag::T,
     sws::SamplingWorkspace{T},
 ) where {T<:AbstractFloat}
+    _check_device_output(out, image_in)
+    same_backend_style(typeof(out), typeof(image_in)) && same_backend_style(typeof(out), typeof(sws.tablex)) ||
+        throw(ArgumentError("sinc zoom requires input, output and workspace on the same backend"))
     return _prop_szoom!(sampling_exec_style(typeof(out), size(out, 1), size(out, 2)), out, image_in, mag, sws)
 end
 

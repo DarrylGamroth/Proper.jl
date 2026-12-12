@@ -140,7 +140,7 @@ function _prop_irregular_polygon(
     yverts::AbstractVector,
     opts::IrregularPolygonOptions,
 )
-    return _prop_irregular_polygon(geometry_exec_style(typeof(image), size(image, 1), size(image, 2)), image, wf, xverts, yverts, opts)
+    return _prop_irregular_polygon(geometry_exec_style(image), image, wf, xverts, yverts, opts)
 end
 
 function _prop_irregular_polygon(

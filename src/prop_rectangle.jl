@@ -139,7 +139,7 @@ function _prop_rectangle!(
     yc::Real,
     opts::RectangleOptions,
 )
-    return _prop_rectangle!(geometry_exec_style(typeof(image), size(image, 1), size(image, 2)), image, wf, xsize, ysize, xc, yc, opts)
+    return _prop_rectangle!(geometry_exec_style(image), image, wf, xsize, ysize, xc, yc, opts)
 end
 
 function _prop_rectangle(

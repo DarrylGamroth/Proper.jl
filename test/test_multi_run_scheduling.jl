@@ -143,7 +143,7 @@ end
     @test single_stack == ones(4, 4, 1)
     @test single_samplings == [0.5]
     single_allocated = _preallocated_multi_allocated(single_stack, single_samplings, single_run)
-    @test single_allocated <= (VERSION < v"1.11.0-DEV" ? 128 : 0)
+    @test single_allocated == 0
 
     stack, samplings, runs = _preallocated_multi_fixture(Float32, 4)
     @test Proper._multi_run_exec_style(runs) isa Proper.MultiRunThreadedExecStyle

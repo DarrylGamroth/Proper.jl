@@ -64,7 +64,7 @@ function _prop_rounded_rectangle!(
     xc::Real,
     yc::Real,
 )
-    return _prop_rounded_rectangle!(geometry_exec_style(typeof(image), size(image, 1), size(image, 2)), image, wf, corner_radius, width, height, xc, yc)
+    return _prop_rounded_rectangle!(geometry_exec_style(image), image, wf, corner_radius, width, height, xc, yc)
 end
 
 """

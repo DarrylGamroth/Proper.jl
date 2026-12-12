@@ -1,6 +1,8 @@
 using Test
 using Random
 
+include("test_centered_dispatch.jl")
+
 function _gpu_entrance_prescription(λm, n)
     wf = prop_begin(1.0, λm, n)
     prop_define_entrance(wf)
@@ -248,6 +250,9 @@ function _gpu_preallocated_multi_smoke!(device_array, sync!)
         )
     end
 
+    @test Proper._is_exact_output_slice(runs[1].kwargs.output, stack, 1)
+    @test !Proper._is_exact_output_slice(runs[1].kwargs.output, stack, 2)
+    @test !Proper._is_exact_output_slice(similar(runs[1].kwargs.output), stack, 1)
     @test Proper._multi_run_exec_style(runs) isa Proper.MultiRunSerialExecStyle
     returned_stack, returned_samplings = prop_run_multi!(stack, samplings, runs)
     sync!()
@@ -305,6 +310,11 @@ function _gpu_cuda_graph_smoke!()
         warmup=2,
     )
     @test prepared isa PreparedCUDAGraph
+    @test isempty(wavefront.workspace.fft.real_scratch)
+    # One input copy and one node each for amplitude, OPD and centered output.
+    nodes = Ref{Csize_t}(0)
+    CUDA.CUDACore.cuGraphGetNodes(prepared.graph, C_NULL, nodes)
+    @test nodes[] == 4
 
     fill!(path.amplitude, T(2))
     fill!(path.opd_m, wavelength_m / T(4))
@@ -332,6 +342,9 @@ function _gpu_cuda_graph_smoke!()
     launch_cuda_graph!(prepared)
     CUDA.synchronize()
     @test (@allocated launch_cuda_graph!(prepared)) == 0
+    CUDA.synchronize()
+    stream = CUDA.stream()
+    @test (@allocated launch_cuda_graph!(prepared, stream)) == 0
     CUDA.synchronize()
     return nothing
 end
@@ -765,6 +778,7 @@ function _gpu_direct_dm_smoke!(wf_gpu, gpu_real_matrix, expected_backend_array_t
 end
 
 @testset "R2 trait-driven routing" begin
+    _check_centered_outputs(Array)
     @testset "Style dispatch for cubic convolution" begin
         struct TestInterpStyle <: Proper.InterpStyle end
         Proper._cubic_sample(::TestInterpStyle, a::AbstractMatrix, y::Real, x::Real) = 123.0
@@ -920,9 +934,11 @@ end
         table_loop = Matrix{Float32}(undef, n_out, Proper.SZOOM_K)
         table_ka = similar(table_loop)
         Proper._fill_szoom_table_loop!(table_loop, mag)
-        Proper.ka_szoom_table!(table_ka, mag, n_out, Proper.SZOOM_K, Proper.SZOOM_DK)
+        second_table_ka = similar(table_ka)
+        Proper.ka_szoom_tables!(table_ka, second_table_ka, mag, Proper.SZOOM_K, Proper.SZOOM_DK)
+        @test second_table_ka == table_loop
         @test isapprox(table_ka, table_loop; atol=0, rtol=0)
-        Proper.ka_szoom_apply!(szoom_ka, img, table_ka, mag)
+        Proper.ka_szoom_apply!(szoom_ka, img, table_ka, second_table_ka, mag)
         @test isapprox(szoom_ka, szoom_loop; atol=1e-6, rtol=1e-6)
 
         rect_img = rand(TEST_RNG, Float32, n, n + 16)
@@ -934,8 +950,7 @@ end
         tabley_ka = similar(tabley_loop)
         Proper._fill_szoom_table_loop!(tablex_loop, mag)
         Proper._fill_szoom_table_loop!(tabley_loop, mag)
-        Proper.ka_szoom_table!(tablex_ka, mag, 120, Proper.SZOOM_K, Proper.SZOOM_DK)
-        Proper.ka_szoom_table!(tabley_ka, mag, 96, Proper.SZOOM_K, Proper.SZOOM_DK)
+        Proper.ka_szoom_tables!(tablex_ka, tabley_ka, mag, Proper.SZOOM_K, Proper.SZOOM_DK)
         @test isapprox(tablex_ka, tablex_loop; atol=0, rtol=0)
         @test isapprox(tabley_ka, tabley_loop; atol=0, rtol=0)
         Proper.ka_szoom_apply!(rect_ka, rect_img, tablex_ka, tabley_ka, mag)
@@ -994,6 +1009,9 @@ end
             @test !Proper.ka_separable_qphase_enabled(typeof(a), 256, 256)
             @test Proper.ka_separable_qphase_enabled(CUDA.CuMatrix{ComplexF64}, 128, 128)
             _gpu_define_entrance_smoke!(CUDA.CuArray, CUDA.synchronize; atol=2f-6, rtol=2f-6)
+            _check_centered_outputs(CUDA.CuArray)
+            _check_device_maps(CUDA.CuArray)
+            _check_device_views(CUDA.CuArray)
             _gpu_preallocated_multi_smoke!(CUDA.CuArray, CUDA.synchronize)
             _gpu_carrier_phase_smoke!(CUDA.CuArray, CUDA.synchronize; atol=1f-5, rtol=1f-5)
 
@@ -1033,8 +1051,14 @@ end
             @test rho2 isa CUDA.CuArray
             pfft = fws.forward_plan
             pbfft = fws.backward_plan
-            @test pfft isa CUDA.CUFFT.CuFFTPlan
-            @test pbfft isa CUDA.CUFFT.CuFFTPlan
+            if Base.pkgversion(CUDA.CUFFT) >= v"6.6.0"
+                @test pfft.plan isa CUDA.CUFFT.CuFFTPlan
+                @test pbfft.plan isa CUDA.CUFFT.CuFFTPlan
+                @test pfft.workarea === pbfft.workarea
+            else
+                @test pfft isa CUDA.CUFFT.CuFFTPlan
+                @test pbfft isa CUDA.CUFFT.CuFFTPlan
+            end
             @test fieldtype(typeof(fws), :forward_plan) === Union{Nothing,typeof(pfft)}
             @test fieldtype(typeof(fws), :backward_plan) === Union{Nothing,typeof(pbfft)}
             wf.reference_surface = Proper.PLANAR
@@ -1128,6 +1152,9 @@ end
             @test !Proper.ka_separable_qphase_enabled(typeof(a), 256, 256)
             @test Proper.ka_separable_qphase_enabled(AMDGPU.ROCMatrix{ComplexF64}, 128, 128)
             _gpu_define_entrance_smoke!(AMDGPU.ROCArray, AMDGPU.synchronize; atol=2f-6, rtol=2f-6)
+            _check_centered_outputs(AMDGPU.ROCArray)
+            _check_device_maps(AMDGPU.ROCArray)
+            _check_device_views(AMDGPU.ROCArray)
             _gpu_preallocated_multi_smoke!(AMDGPU.ROCArray, AMDGPU.synchronize)
             _gpu_carrier_phase_smoke!(AMDGPU.ROCArray, AMDGPU.synchronize; atol=3f-4, rtol=1f-3)
             m = _gpu_quick_magnify_smoke!(AMDGPU.ROCArray, AMDGPU.synchronize; atol=3f-4, rtol=1f-3)

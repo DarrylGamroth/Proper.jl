@@ -319,7 +319,7 @@ using FFTW
         out_ka = Matrix{Float64}(undef, n, n)
         out_loop = similar(out_ka)
         Proper.prop_end!(out_ka, wfend)
-        Proper._copy_shifted_intensity_loop!(out_loop, wfend.field, 1, 1)
+        Proper._copy_centered_loop!(out_loop, wfend.field, abs2, 1, 1)
         @test isapprox(out_ka, out_loop; atol=0, rtol=0)
     end
 

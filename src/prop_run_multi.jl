@@ -151,6 +151,13 @@ end
 
 @inline _is_exact_output_slice(::AbstractMatrix, ::AbstractArray, ::Integer) = false
 
+# GPU selectdim can return a dense matrix alias without a SubArray parent.
+# Only dense, same-device arrays with identical element types call this.
+@inline function _is_dense_output_slice(out, stack, i)
+    return i in axes(stack, 3) && size(out) == (size(stack, 1), size(stack, 2)) &&
+        pointer(out) == pointer(stack, 1 + (i - 1) * length(out))
+end
+
 @inline function _is_exact_output_slice(out::SubArray, stack::AbstractArray, i::Integer)
     parent(out) === stack || return false
     indices = parentindices(out)

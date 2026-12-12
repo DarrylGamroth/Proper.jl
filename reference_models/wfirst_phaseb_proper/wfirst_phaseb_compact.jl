@@ -1,4 +1,4 @@
-function _wfirst_phaseb_compact_impl(lambda_m, output_dim0, passvalue; assets=nothing)
+function _wfirst_phaseb_compact_impl(lambda_m, output_dim0, passvalue; assets=nothing, execution=nothing)
     cor_type = String(passget(passvalue, :cor_type, "hlc"))
     use_hlc_dm_patterns = Int(passget(passvalue, :use_hlc_dm_patterns, 0))
     use_dm1 = Int(passget(passvalue, :use_dm1, 0))
@@ -22,7 +22,7 @@ function _wfirst_phaseb_compact_impl(lambda_m, output_dim0, passvalue; assets=no
     diam_at_dm1 = 0.0463
     d_dm1_dm2 = 1.0
     data_root = String(passget(passvalue, :data_dir, phaseb_default_data_root()))
-    cfg = _phaseb_config(cor_type, λm, data_root; compact=true)
+    cfg = _phaseb_execution_config(execution, cor_type, λm, data_root; compact=true)
     λ0 = cfg.lambda0_m
     pupil_diam_pix = cfg.pupil_diam_pix
     n_small = cfg.n_small
@@ -34,29 +34,32 @@ function _wfirst_phaseb_compact_impl(lambda_m, output_dim0, passvalue; assets=no
     fft_small = phaseb_fft_cache(ws, n_small)
 
     n = n_small
-    wf = prop_begin(diam_at_dm1, λm, n; beam_diam_fraction=pupil_diam_pix / n)
-    pupil = cfg.branch == :hlc ? data.shared.pupil_1024 : data.pupil
-    prop_multiply(wf, pupil)
-    prop_define_entrance(wf)
-    _apply_source_offset!(wf, pupil_diam_pix, λ0, λm, source_x_offset, source_y_offset)
+    wf = _phaseb_begin!(ws, diam_at_dm1, λm, n, pupil_diam_pix)
+    _phaseb_entrance!(execution, wf) do entrance
+        pupil = cfg.branch == :hlc ? _phaseb_setup_samples(execution, data.shared, :pupil_1024) :
+                _phaseb_setup_samples(execution, data, :pupil)
+        prop_multiply(entrance, pupil)
+        prop_define_entrance(entrance)
+        _apply_source_offset!(entrance, pupil_diam_pix, λ0, λm, source_x_offset, source_y_offset)
+    end
 
     if use_dm1 != 0
         dm1_m === nothing && throw(ArgumentError("wfirst_phaseb_compact requires dm1_m when use_dm1 != 0"))
-        prop_dm(wf, dm1_m, dm1_xc_act, dm1_yc_act, dm_sampling_m; XTILT=dm1_xtilt_deg, YTILT=dm1_ytilt_deg, ZTILT=dm1_ztilt_deg)
+        _phaseb_fixed_optic!(prop_dm, execution, wf, :dm1, dm1_m, dm1_xc_act, dm1_yc_act, dm_sampling_m; XTILT=dm1_xtilt_deg, YTILT=dm1_ytilt_deg, ZTILT=dm1_ztilt_deg)
     end
 
     if use_hlc_dm_patterns != 0
         cfg.branch == :hlc || throw(ArgumentError("use_hlc_dm_patterns is only valid for HLC compact configurations"))
-        prop_add_phase(wf, data.shared.dm1wfe_1024)
+        _phaseb_hlc_pattern!(execution, wf, data.shared, :dm1wfe_1024)
     end
     prop_propagate(wf, d_dm1_dm2, "DM2")
     if use_dm2 != 0
         dm2_m === nothing && throw(ArgumentError("wfirst_phaseb_compact requires dm2_m when use_dm2 != 0"))
-        prop_dm(wf, dm2_m, dm2_xc_act, dm2_yc_act, dm_sampling_m; XTILT=dm2_xtilt_deg, YTILT=dm2_ytilt_deg, ZTILT=dm2_ztilt_deg)
+        _phaseb_fixed_optic!(prop_dm, execution, wf, :dm2, dm2_m, dm2_xc_act, dm2_yc_act, dm_sampling_m; XTILT=dm2_xtilt_deg, YTILT=dm2_ytilt_deg, ZTILT=dm2_ztilt_deg)
     end
     if use_hlc_dm_patterns != 0
         cfg.branch == :hlc || throw(ArgumentError("use_hlc_dm_patterns is only valid for HLC compact configurations"))
-        prop_add_phase(wf, data.shared.dm2wfe_1024)
+        _phaseb_hlc_pattern!(execution, wf, data.shared, :dm2wfe_1024)
     end
     if cfg.branch == :hlc
         prop_multiply(wf, data.shared.dm2mask_1024)
@@ -93,16 +96,11 @@ function _wfirst_phaseb_compact_impl(lambda_m, output_dim0, passvalue; assets=no
     end
     field_small .*= n_small
     phaseb_ffts!(field_small, fft_small, -1)
-    field_small = phaseb_reverse_shift1!(fft_small.shifted, field_small)
+    field_small = phaseb_reverse_shift1!(ws, fft_small.shifted, field_small)
 
     if final_sampling_lam0 != 0
         mag = (pupil_diam_pix / n_small) / final_sampling_lam0 * (λm / λ0)
-        ctx = Proper.active_run_context()
-        if ctx === nothing
-            prop_magnify!(ws.output, field_small, mag; AMP_CONSERVE=true)
-        else
-            prop_magnify!(ws.output, field_small, mag, ctx; AMP_CONSERVE=true)
-        end
+        _phaseb_magnify!(ws, field_small, mag)
         return ws.output, 0.0
     else
         phaseb_center_copy!(ws.output, field_small)

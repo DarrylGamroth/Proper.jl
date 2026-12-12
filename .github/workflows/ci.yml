@@ -10,18 +10,17 @@ concurrency:
 
 jobs:
   test:
-    name: Test (${{ matrix.os }}, Julia ${{ matrix.julia-version }})
+    name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        julia-version: ['1.10', '1.12']
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: ${{ matrix.julia-version }}
+          version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Instantiate
         run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
@@ -29,17 +28,13 @@ jobs:
         run: julia -t4 --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
   latency-harness:
-    name: Latency Harness (Julia ${{ matrix.julia-version }})
+    name: Latency Harness
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        julia-version: ['1.10', '1.12']
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: ${{ matrix.julia-version }}
+          version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Instantiate pinned latency tools
         run: julia --startup-file=no --project=bench/latency -e 'using Pkg; Pkg.instantiate()'
@@ -56,7 +51,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1.12'
+          version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Instantiate
         run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
@@ -77,20 +72,16 @@ jobs:
           verbose: true
 
   examples-docs:
-    name: Examples and Docs (Julia ${{ matrix.julia-version }})
+    name: Examples and Docs
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        julia-version: ['1.10', '1.12']
     env:
       GKSwstype: '100'
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: ${{ matrix.julia-version }}
+          version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Instantiate examples
         run: julia --project=examples -e 'using Pkg; Pkg.develop(Pkg.PackageSpec(path=pwd())); Pkg.instantiate()'
@@ -113,7 +104,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1.12'
+          version: '1.13'
       - uses: julia-actions/cache@v3
       - uses: actions/setup-python@v6
         with:
@@ -159,30 +150,34 @@ jobs:
     name: CUDA Tests
     if: ${{ vars.ENABLE_CUDA_RUNNER == 'true' }}
     runs-on: [self-hosted, linux, x64, cuda]
+    env:
+      JULIA_LOAD_PATH: "@:@stdlib"
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1.12'
+          version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Instantiate
         run: julia --project=test/cuda -e 'using Pkg; Pkg.develop(Pkg.PackageSpec(path=pwd())); Pkg.instantiate()'
       - name: Test
-        run: julia --project=test/cuda test/runtests.jl
+        run: julia --project=test/cuda test/runtests.jl --cuda
 
   amdgpu-tests:
     name: AMDGPU Tests
     if: ${{ vars.ENABLE_AMDGPU_RUNNER == 'true' }}
     runs-on: [self-hosted, linux, x64, amdgpu]
+    env:
+      JULIA_LOAD_PATH: "@:@stdlib"
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1.12'
+          version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Instantiate
         run: julia --project=test/amdgpu -e 'using Pkg; Pkg.develop(Pkg.PackageSpec(path=pwd())); Pkg.instantiate()'
       - name: Test
-        run: julia --project=test/amdgpu test/runtests.jl
+        run: julia --project=test/amdgpu test/runtests.jl --amdgpu

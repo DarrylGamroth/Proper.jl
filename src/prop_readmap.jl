@@ -28,10 +28,11 @@ function _prop_readmap(
     Tout = float(promote_type(real(eltype(dmap)), typeof(wf.sampling_m), typeof(pixsize), typeof(xc), typeof(yc), typeof(xshift), typeof(yshift)))
     dmap_backend = same_backend_style(typeof(wf.field), typeof(dmap)) ? dmap : backend_adapt(wf.field, dmap)
     out = similar(dmap_backend, Tout, ny, nx)
-    prop_resamplemap!(out, wf, dmap_backend, pixsize, xc, yc, ctx, xshift, yshift)
-    shifted = shift_center_for_wavefront!(wf, out; inverse=true)
-    out === shifted || copyto!(out, shifted)
-    return out
+    # The interpolator computes from the map and coordinates. Store its
+    # result at field precision as before, then shift into independent output.
+    scratch = ensure_fft_real_scratch!(wf.workspace.fft, ny, nx)
+    prop_resamplemap!(scratch, wf, dmap_backend, pixsize, xc, yc, ctx, xshift, yshift)
+    return prop_shift_center!(out, scratch; inverse=true)
 end
 
 """

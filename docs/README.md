@@ -26,9 +26,8 @@ planning/audit records from the port effort.
 - Run `./scripts/benchmark_thread_topology.sh` for a correctness-gated CPU
   Julia/FFTW topology matrix; set `PROPER_THREAD_TOPOLOGY_WORKLOAD=batch` for
   independent prepared-run throughput
-- Ordinary benchmark-only Julia dependencies live in `bench/Project.toml`; the
-  exact-revision-pinned HdrHistogram overlay and version-specific manifests live
-  in `bench/latency/`
+- Ordinary benchmark dependencies live in `bench/Project.toml`.
+  `bench/latency/Project.toml` pins HdrHistogram to an exact source revision
 - The benchmark scripts automatically develop the local checkout when needed
   and compose those environments for latency runs
 - Optional GPU benchmark dependencies are declared separately in `bench/cuda/`
@@ -78,7 +77,7 @@ planning/audit records from the port effort.
 - `CI` runs unit tests across supported platforms, coverage/Codecov, and
   lightweight Python-baseline parity
 - `CI` also executes all example smoke runners, builds this documentation with
-  Documenter doctests, and checks local Markdown targets on Julia 1.10 and 1.12
+  Documenter doctests, and checks local Markdown targets on Julia 1.13
 - `.github/workflows/validation.yml` owns heavier validation surfaces:
   benchmark reports, prepared latency distributions, and the WFIRST Phase B
   Python/Julia parity matrix
@@ -100,8 +99,8 @@ planning/audit records from the port effort.
   `HdrHistogram` benchmark dependency are excluded, as are standard libraries
   that update with the Julia runtime
 - GitHub Actions updates are grouped into a separate weekly pull request
-- Dependabot pull requests must pass the normal CI and validation contracts;
-  the version-specific latency manifests remain part of that review
+- Dependabot pull requests must pass the normal CI and validation checks,
+  including verification of the loaded HdrHistogram revision
 
 ## Coverage
 - Run `./scripts/coverage_lcov.sh` to execute the full package test suite with

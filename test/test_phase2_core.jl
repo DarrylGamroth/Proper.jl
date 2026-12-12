@@ -427,6 +427,13 @@ end
         wf_odd = prop_begin(1.0, 500e-9, 5)
         read_odd = prop_readmap(wf_odd, f3; SAMPLING=wf_odd.sampling_m)
         @test size(read_odd) == size(wf_odd.field)
+        wf32 = prop_begin(1f0, 500f-9, 5)
+        map32 = prop_readmap(wf32, f3; SAMPLING=wf32.sampling_m)
+        interpolated = Matrix{Float64}(undef, 5, 5)
+        prop_resamplemap!(interpolated, wf32, odd, wf32.sampling_m, 3, 2, RunContext(wf32))
+        @test eltype(map32) === Float64
+        @test map32 == FFTW.ifftshift(Float32.(interpolated))
+        @test !Base.mightalias(map32, wf32.workspace.fft.real_scratch)
     end
 end
 

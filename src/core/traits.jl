@@ -4,8 +4,45 @@ struct CUDABackend <: BackendStyle end
 struct AMDGPUBackend <: BackendStyle end
 struct UnknownBackend <: BackendStyle end
 
-backend_style(::Type{<:AbstractArray}) = CPUBackend()
-backend_style(::Type{<:SubArray{T,N,P}}) where {T,N,P<:AbstractArray} = backend_style(P)
+const DeviceBackend = Union{CUDABackend,AMDGPUBackend}
+
+# Views and lazy wrappers keep the parent's device. Scratch and FFT plans
+# use the underlying storage type, independently of the wrapper's strides.
+@inline workspace_backend_array_type(::Type{A}) where {A<:AbstractArray} = A
+@inline workspace_backend_array_type(::Type{<:SubArray{T,N,P}}) where {T,N,P} = workspace_backend_array_type(P)
+@inline workspace_backend_array_type(::Type{<:Transpose{T,P}}) where {T,P} = workspace_backend_array_type(P)
+@inline workspace_backend_array_type(::Type{<:Adjoint{T,P}}) where {T,P} = workspace_backend_array_type(P)
+@inline workspace_backend_array_type(::Type{<:Base.ReshapedArray{T,N,P}}) where {T,N,P} = workspace_backend_array_type(P)
+@inline workspace_backend_array_type(::Type{<:Base.ReinterpretArray{T,N,S,P}}) where {T,N,S,P} = workspace_backend_array_type(P)
+@inline workspace_backend_array_type(::Type{<:PermutedDimsArray{T,N,D,I,P}}) where {T,N,D,I,P} = workspace_backend_array_type(P)
+
+function backend_style(::Type{A}) where {A<:AbstractArray}
+    P = workspace_backend_array_type(A)
+    return P === A ? CPUBackend() : backend_style(P)
+end
+
+@inline _device_array(::Type{A}) where {A<:AbstractArray} = backend_style(A) isa DeviceBackend
+
+# Parallel writes require fixed storage with independent elements. Backend and
+# shape agreement alone also admit sparse storage and repeated-index views.
+function _check_parallel_output(out::StridedMatrix)
+    isempty(out) && return nothing
+    all(d -> size(out,d) <= 1 || !iszero(stride(out,d)), 1:2) ||
+        throw(ArgumentError("parallel output requires independent writable elements"))
+    return nothing
+end
+_check_parallel_output(out) =
+    throw(ArgumentError("parallel output requires dense or strided storage"))
+
+@inline function _check_device_output(out, inputs...)
+    if _device_array(typeof(out))
+        _check_parallel_output(out)
+        for input in inputs
+            Base.mightalias(out, input) && throw(ArgumentError("parallel output must not overlap the input"))
+        end
+    end
+    return nothing
+end
 
 abstract type FeatureFlagStyle end
 struct FeatureEnabled <: FeatureFlagStyle end
@@ -26,7 +63,10 @@ struct CUFFTStyle <: FFTStyle end
 struct ROCFFTStyle <: FFTStyle end
 struct GenericFFTStyle <: FFTStyle end
 
-fft_style(::Type{<:AbstractArray}) = FFTWStyle()
+function fft_style(::Type{A}) where {A<:AbstractArray}
+    P = workspace_backend_array_type(A)
+    return P === A ? FFTWStyle() : fft_style(P)
+end
 
 abstract type FFTPlanningStyle end
 struct FFTEstimateStyle <: FFTPlanningStyle end
@@ -40,7 +80,7 @@ abstract type InterpStyle end
 struct GenericInterpStyle <: InterpStyle end
 struct CubicInterpStyle <: InterpStyle end
 
-interp_style(::Type{<:AbstractArray}) = GenericInterpStyle()
+interp_style(::Type{A}) where {A<:AbstractArray} = _device_array(A) ? CubicInterpStyle() : GenericInterpStyle()
 interp_style(::Type{<:StridedMatrix}) = CubicInterpStyle()
 
 abstract type RNGStyle end
@@ -52,7 +92,7 @@ abstract type ShiftKernelStyle end
 struct ShiftLoopStyle <: ShiftKernelStyle end
 struct ShiftKAStyle <: ShiftKernelStyle end
 
-shift_kernel_style(::Type{<:AbstractArray}) = ShiftLoopStyle()
+shift_kernel_style(::Type{A}) where {A<:AbstractArray} = _device_array(A) ? ShiftKAStyle() : ShiftLoopStyle()
 shift_kernel_style(::Type{<:StridedMatrix}) = ShiftKAStyle()
 
 const KA_MASK_MIN_ELEMS = 16_384
@@ -65,7 +105,7 @@ abstract type InterpKernelStyle end
 struct InterpLoopStyle <: InterpKernelStyle end
 struct InterpKAStyle <: InterpKernelStyle end
 
-interp_kernel_style(::Type{<:AbstractArray}) = InterpLoopStyle()
+interp_kernel_style(::Type{A}) where {A<:AbstractArray} = _device_array(A) ? InterpKAStyle() : InterpLoopStyle()
 interp_kernel_style(::Type{<:StridedMatrix}) = InterpKAStyle()
 
 const KA_CUBIC_GRID_MIN_ELEMS = 16_384
@@ -106,33 +146,30 @@ end
 @inline ka_enabled(::InterpKernelStyle, ny::Integer, nx::Integer, min_elems::Int) = false
 
 @inline function ka_mask_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray}
+    _device_array(A) && return ny > 0 && nx > 0
     return ka_enabled(shift_kernel_style(A), ny, nx, KA_MASK_MIN_ELEMS)
 end
 
 @inline function ka_end_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray}
+    _device_array(A) && return ny > 0 && nx > 0
     return ka_enabled(shift_kernel_style(A), ny, nx, KA_END_MIN_ELEMS)
 end
 
 @inline function ka_shift_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray}
+    _device_array(A) && return ny > 0 && nx > 0
     return ka_enabled(shift_kernel_style(A), ny, nx, KA_SHIFT_MIN_ELEMS)
 end
 
-@inline function ka_shift_enabled(
-    ::Type{<:SubArray{T,N,P}},
-    ny::Integer,
-    nx::Integer,
-) where {T,N,P<:AbstractArray}
-    return ka_shift_enabled(P, ny, nx)
-end
-
-@inline ka_separable_phase_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray} = false
-@inline ka_separable_qphase_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray} = false
+@inline ka_separable_phase_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray} =
+    _device_array(A) && ny * nx >= KA_SEPARABLE_PHASE_MIN_ELEMS
+@inline ka_separable_qphase_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray} =
+    _device_array(A) && real(eltype(A)) === Float64 && ny * nx >= KA_SEPARABLE_QPHASE_MIN_ELEMS
 
 abstract type GeometryKernelStyle end
 struct GeometryLoopStyle <: GeometryKernelStyle end
 struct GeometryKAStyle <: GeometryKernelStyle end
 
-geometry_kernel_style(::Type{<:AbstractArray}) = GeometryLoopStyle()
+geometry_kernel_style(::Type{A}) where {A<:AbstractArray} = _device_array(A) ? GeometryKAStyle() : GeometryLoopStyle()
 
 const KA_GEOMETRY_MIN_ELEMS = typemax(Int)
 
@@ -140,6 +177,7 @@ const KA_GEOMETRY_MIN_ELEMS = typemax(Int)
 @inline ka_enabled(::GeometryKernelStyle, ny::Integer, nx::Integer, min_elems::Int) = false
 
 @inline function ka_geometry_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray}
+    _device_array(A) && return ny > 0 && nx > 0
     return ka_enabled(geometry_kernel_style(A), ny, nx, KA_GEOMETRY_MIN_ELEMS)
 end
 
@@ -154,11 +192,16 @@ struct GeometryKAExecStyle <: GeometryExecStyle end
     return geometry_exec_style(feature_flag(ka_geometry_enabled(A, ny, nx)))
 end
 
+@inline function geometry_exec_style(image::AbstractMatrix)
+    _check_device_output(image)
+    return geometry_exec_style(typeof(image), size(image, 1), size(image, 2))
+end
+
 abstract type SamplingKernelStyle end
 struct SamplingLoopStyle <: SamplingKernelStyle end
 struct SamplingKAStyle <: SamplingKernelStyle end
 
-sampling_kernel_style(::Type{<:AbstractArray}) = SamplingLoopStyle()
+sampling_kernel_style(::Type{A}) where {A<:AbstractArray} = _device_array(A) ? SamplingKAStyle() : SamplingLoopStyle()
 
 const KA_SAMPLING_MIN_ELEMS = typemax(Int)
 
@@ -166,6 +209,7 @@ const KA_SAMPLING_MIN_ELEMS = typemax(Int)
 @inline ka_enabled(::SamplingKernelStyle, ny::Integer, nx::Integer, min_elems::Int) = false
 
 @inline function ka_sampling_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray}
+    _device_array(A) && return ny > 0 && nx > 0
     return ka_enabled(sampling_kernel_style(A), ny, nx, KA_SAMPLING_MIN_ELEMS)
 end
 
@@ -181,6 +225,7 @@ struct SamplingKAExecStyle <: SamplingExecStyle end
 end
 
 @inline function ka_cubic_grid_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray}
+    _device_array(A) && return ny > 0 && nx > 0
     nthreads = Base.Threads.nthreads()
     return nthreads > 1 &&
         cpu_inner_kernel_parallelism_enabled() &&
@@ -193,6 +238,7 @@ end
 end
 
 @inline function ka_rotate_enabled(::Type{A}, ny::Integer, nx::Integer) where {A<:AbstractArray}
+    _device_array(A) && return ny > 0 && nx > 0
     nthreads = Base.Threads.nthreads()
     return nthreads > 1 &&
         cpu_inner_kernel_parallelism_enabled() &&

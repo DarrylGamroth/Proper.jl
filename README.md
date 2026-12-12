@@ -205,9 +205,10 @@ launch_cuda_graph!(graph)  # asynchronous on the current CUDA stream
 
 This API captures the complete callable operation, so it can cover an entire
 prepared coronagraph, SCC, or LLOWFS propagation rather than one PROPER kernel.
-The graph launch itself has a zero-host-allocation steady-state contract on the
-tested CUDA.jl 6 path. Synchronize only when the host must observe completion;
-same-stream device work is ordered after the graph automatically.
+After warmup, graph launch allocates zero host bytes on the current stream
+or an explicitly supplied stream. Synchronize only when the host must
+observe completion.
+Same-stream device work is ordered after the graph automatically.
 
 Do not allocate or replace device buffers during capture. Host-side mutations
 inside `propagate_optical_path!` occur only while capturing and are not replayed.
@@ -217,8 +218,10 @@ ordinary `propagate_optical_path!` call in that outer graph instead of launching
 an already prepared graph from inside another capture.
 
 See [`examples/cuda_graph_prepared.jl`](examples/cuda_graph_prepared.jl) for a
-standalone multi-operation optical-path example. Run it with the CUDA test
-environment:
+standalone optical path with unit illumination. One kernel forms the FFT-order
+field from centered amplitude and OPD maps. A second writes the centered
+device output. Reuse the returned graph and update its input arrays in place.
+Run it with the CUDA test environment.
 
 ```bash
 julia --project=test/cuda examples/cuda_graph_prepared.jl
@@ -277,7 +280,9 @@ Important current examples:
   workflow
 - the WFIRST Phase B reference port is included as a broad correctness and
   benchmarking workload
-- the WFIRST reference model lives under `reference_models/wfirst_phaseb_proper`
+- the WFIRST reference model lives under `reference_models/wfirst_phaseb_proper`.
+  See [WFIRST Phase B on CUDA](docs/WFIRST_PHASEB_CONFIG_MATRIX.md) for
+  device-resident full and compact prescriptions and graph replay.
 
 ## Benchmark And Parity Summary
 - The live parity gate targets the patched Python 3.3.4 baseline and currently
@@ -427,8 +432,8 @@ The summary includes both:
 Do not treat checked-in timing numbers as portable hardware claims. Run the
 harness on the target machine; its generated reports identify available GPU
 backends, precision, batch shape, runtime versions, and thread configuration.
-This checkout's current local validation includes AMDGPU, while CUDA is skipped
-because this machine has no CUDA device.
+[GPU dispatch measurements](docs/GPU_DISPATCH_REVIEW.md) cover CUDA graph
+replay and AMDGPU portability checks.
 
 For profiling the shared core workload directly, run:
 
@@ -494,7 +499,7 @@ host materialization. See [docs/backend_traits.md](docs/backend_traits.md) for
 the current support matrix.
 
 ## Requirements
-- Julia 1.10 or newer
+- Julia 1.13 or newer
 - `FITSIO.jl` for FITS input/output
 
 Package dependencies are declared in `Project.toml` and resolved through Julia's

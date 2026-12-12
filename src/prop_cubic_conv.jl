@@ -44,12 +44,6 @@ struct CubicGridKAExecStyle <: CubicGridExecStyle end
 struct CubicGridHostExecStyle <: CubicGridExecStyle end
 struct CubicGridUnsupportedExecStyle <: CubicGridExecStyle end
 
-abstract type CubicCoordinateGridExecStyle end
-struct CubicCoordinateGridLoopExecStyle <: CubicCoordinateGridExecStyle end
-struct CubicCoordinateGridKAExecStyle <: CubicCoordinateGridExecStyle end
-struct CubicCoordinateGridHostExecStyle <: CubicCoordinateGridExecStyle end
-struct CubicCoordinateGridUnsupportedExecStyle <: CubicCoordinateGridExecStyle end
-
 @inline cubic_grid_exec_style(
     ::StridedLayout,
     ::StridedLayout,
@@ -94,51 +88,6 @@ struct CubicCoordinateGridUnsupportedExecStyle <: CubicCoordinateGridExecStyle e
     ::InterpStyle,
     ::FeatureFlagStyle,
 ) = CubicGridUnsupportedExecStyle()
-
-@inline cubic_coordinate_grid_exec_style(
-    ::StridedLayout,
-    ::StridedLayout,
-    ::CPUBackend,
-    ::CPUBackend,
-    ::InterpStyle,
-    ::FeatureDisabled,
-) = CubicCoordinateGridLoopExecStyle()
-
-@inline cubic_coordinate_grid_exec_style(
-    ::ArrayLayoutStyle,
-    ::ArrayLayoutStyle,
-    ::B,
-    ::B,
-    ::CubicInterpStyle,
-    ::FeatureEnabled,
-) where {B<:BackendStyle} = CubicCoordinateGridKAExecStyle()
-
-@inline cubic_coordinate_grid_exec_style(
-    ::ArrayLayoutStyle,
-    ::ArrayLayoutStyle,
-    ::CPUBackend,
-    ::CPUBackend,
-    ::CubicInterpStyle,
-    ::FeatureEnabled,
-) = CubicCoordinateGridKAExecStyle()
-
-@inline cubic_coordinate_grid_exec_style(
-    ::ArrayLayoutStyle,
-    ::ArrayLayoutStyle,
-    ::CPUBackend,
-    ::CPUBackend,
-    ::InterpStyle,
-    ::FeatureFlagStyle,
-) = CubicCoordinateGridHostExecStyle()
-
-@inline cubic_coordinate_grid_exec_style(
-    ::ArrayLayoutStyle,
-    ::ArrayLayoutStyle,
-    ::BackendStyle,
-    ::BackendStyle,
-    ::InterpStyle,
-    ::FeatureFlagStyle,
-) = CubicCoordinateGridUnsupportedExecStyle()
 
 @inline function _prop_cubic_conv_grid!(
     ::CubicGridLoopExecStyle,
@@ -191,7 +140,7 @@ end
 end
 
 @inline function _prop_cubic_conv_coordinate_grid!(
-    ::CubicCoordinateGridLoopExecStyle,
+    ::CubicGridLoopExecStyle,
     out::StridedMatrix,
     sty::InterpStyle,
     a::StridedMatrix,
@@ -202,7 +151,7 @@ end
 end
 
 @inline function _prop_cubic_conv_coordinate_grid!(
-    ::CubicCoordinateGridKAExecStyle,
+    ::CubicGridKAExecStyle,
     out::AbstractMatrix,
     ::CubicInterpStyle,
     a::AbstractMatrix,
@@ -213,7 +162,7 @@ end
 end
 
 @inline function _prop_cubic_conv_coordinate_grid!(
-    ::CubicCoordinateGridHostExecStyle,
+    ::CubicGridHostExecStyle,
     out::AbstractMatrix,
     sty::InterpStyle,
     a::AbstractMatrix,
@@ -226,7 +175,7 @@ end
 end
 
 @inline function _prop_cubic_conv_coordinate_grid!(
-    ::CubicCoordinateGridUnsupportedExecStyle,
+    ::CubicGridUnsupportedExecStyle,
     out::AbstractMatrix,
     sty::InterpStyle,
     a::AbstractMatrix,
@@ -238,6 +187,19 @@ end
     _ = xgrid
     _ = ygrid
     throw(ArgumentError("prop_cubic_conv coordinate-grid mode has no native implementation for $(typeof(a)); use matching CPU arrays or a backend-native path"))
+end
+
+@inline function _cubic_grid_exec_style(out, sty, a, x, y)
+    _check_device_output(out, a, x, y)
+    oy, ox = size(out)
+    return cubic_grid_exec_style(
+        array_layout_style(typeof(out)),
+        array_layout_style(typeof(a)),
+        backend_style(typeof(out)),
+        backend_style(typeof(a)),
+        sty,
+        feature_flag(ka_cubic_grid_enabled(typeof(out), oy, ox)),
+    )
 end
 
 """
@@ -258,15 +220,7 @@ and write the result into `out`.
 """
 function prop_cubic_conv_grid!(out::AbstractMatrix, sty::InterpStyle, a::AbstractMatrix, xval::AbstractVector, yval::AbstractVector)
     size(out) == (length(yval), length(xval)) || throw(ArgumentError("output size mismatch for grid interpolation"))
-    oy, ox = size(out)
-    sty_exec = cubic_grid_exec_style(
-        array_layout_style(typeof(out)),
-        array_layout_style(typeof(a)),
-        backend_style(typeof(out)),
-        backend_style(typeof(a)),
-        sty,
-        feature_flag(ka_cubic_grid_enabled(typeof(out), oy, ox)),
-    )
+    sty_exec = _cubic_grid_exec_style(out, sty, a, xval, yval)
     return _prop_cubic_conv_grid!(sty_exec, out, sty, a, xval, yval)
 end
 
@@ -279,15 +233,7 @@ function prop_cubic_conv_coordinate_grid!(
 )
     size(xgrid) == size(ygrid) || throw(ArgumentError("xgrid and ygrid sizes must match"))
     size(out) == size(xgrid) || throw(ArgumentError("output size mismatch for coordinate-grid interpolation"))
-    oy, ox = size(out)
-    sty_exec = cubic_coordinate_grid_exec_style(
-        array_layout_style(typeof(out)),
-        array_layout_style(typeof(a)),
-        backend_style(typeof(out)),
-        backend_style(typeof(a)),
-        sty,
-        feature_flag(ka_cubic_grid_enabled(typeof(out), oy, ox)),
-    )
+    sty_exec = _cubic_grid_exec_style(out, sty, a, xgrid, ygrid)
     return _prop_cubic_conv_coordinate_grid!(sty_exec, out, sty, a, xgrid, ygrid)
 end
 

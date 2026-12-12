@@ -158,27 +158,15 @@ end
     return T <: Real ? real(acc) : acc
 end
 
-@kernel function _ka_apply_shifted_mask_kernel!(
-    field,
-    @Const(mask),
-    sy::Int,
-    sx::Int,
-    ny::Int,
-    nx::Int,
-    invert::Bool,
-)
-    I = @index(Global, NTuple)
-    i = I[1]
-    j = I[2]
-
-    if i <= ny && j <= nx
-        is = i + sy
-        js = j + sx
-        is = ifelse(is > ny, is - ny, is)
-        js = ifelse(js > nx, js - nx, js)
-        @inbounds m = mask[is, js]
-        @inbounds field[i, j] *= invert ? (one(m) - m) : m
-    end
+# The inverse shift writes by cld(n,2), so gather by fld(n,2).
+@kernel function _ka_apply_centered_map_kernel!(field, @Const(samples), op)
+    i, j = @index(Global, NTuple)
+    ny, nx = size(field)
+    row = i + (ny ÷ 2)
+    col = j + (nx ÷ 2)
+    row = ifelse(row > ny, row - ny, row)
+    col = ifelse(col > nx, col - nx, col)
+    @inbounds field[i, j] = op(field[i, j], samples[row, col])
 end
 
 @kernel function _ka_apply_shifted_ellipse_kernel!(
@@ -363,54 +351,15 @@ end
     end
 end
 
-@kernel function _ka_copy_shifted_complex_kernel!(
-    out,
-    @Const(field),
-    r0::Int,
-    c0::Int,
-    sy::Int,
-    sx::Int,
-    ny::Int,
-    nx::Int,
-    oy::Int,
-    ox::Int,
-)
-    I = @index(Global, NTuple)
-    i = I[1]
-    j = I[2]
-
-    if i <= oy && j <= ox
-        is = r0 + i - 1 + sy
-        js = c0 + j - 1 + sx
-        is = ifelse(is > ny, is - ny, is)
-        js = ifelse(js > nx, js - nx, js)
-        @inbounds out[i, j] = field[is, js]
-    end
-end
-
-@kernel function _ka_copy_shifted_intensity_kernel!(
-    out,
-    @Const(field),
-    r0::Int,
-    c0::Int,
-    sy::Int,
-    sx::Int,
-    ny::Int,
-    nx::Int,
-    oy::Int,
-    ox::Int,
-)
-    I = @index(Global, NTuple)
-    i = I[1]
-    j = I[2]
-
-    if i <= oy && j <= ox
-        is = r0 + i - 1 + sy
-        js = c0 + j - 1 + sx
-        is = ifelse(is > ny, is - ny, is)
-        js = ifelse(js > nx, js - nx, js)
-        @inbounds out[i, j] = abs2(field[is, js])
-    end
+# Forward centering gathers by cld(n,2), including when cropping.
+@kernel function _ka_copy_centered_kernel!(out, @Const(field), op, r0::Int, c0::Int)
+    i, j = @index(Global, NTuple)
+    ny, nx = size(field)
+    row = r0 + i - 1 + cld(ny, 2)
+    col = c0 + j - 1 + cld(nx, 2)
+    row = ifelse(row > ny, row - ny, row)
+    col = ifelse(col > nx, col - nx, col)
+    @inbounds out[i, j] = op(field[row, col])
 end
 
 @kernel function _ka_shift_copy_kernel!(
@@ -434,10 +383,19 @@ end
     end
 end
 
+# Preserve the original multiplication order. STW and small PTP scale the
+# complex field before multiplying it by the (possibly promoted) phase.
+@inline _prescale(value, ::Nothing) = value
+@inline _prescale(value, scale) = value * scale
+
+# Keep spatial and frequency coordinates distinct. Passing two independent
+# spacings for the spatial grid changes CUDA contraction of x² + y² and
+# disagrees with DirectPhaseFactors on large Float32 grids.
 @kernel function _ka_apply_qphase_kernel!(
     field,
     k,
     dx,
+    prescale,
     ny::Int,
     nx::Int,
 )
@@ -449,7 +407,7 @@ end
         T = typeof(dx)
         x = T(_ka_shifted_index_0based(j - 1, nx)) * dx
         y = T(_ka_shifted_index_0based(i - 1, ny)) * dx
-        @inbounds field[i, j] *= cis(k * (x * x + y * y))
+        @inbounds field[i, j] = _prescale(field[i, j], prescale) * cis(k * (x * x + y * y))
     end
 end
 
@@ -458,6 +416,7 @@ end
     kphase,
     inv_dx_y,
     inv_dx_x,
+    prescale,
     ny::Int,
     nx::Int,
 )
@@ -469,7 +428,7 @@ end
         T = typeof(inv_dx_y)
         fy = T(_ka_shifted_index_0based(i - 1, ny)) * inv_dx_y
         fx = T(_ka_shifted_index_0based(j - 1, nx)) * inv_dx_x
-        @inbounds field[i, j] *= cis(kphase * (fx * fx + fy * fy))
+        @inbounds field[i, j] = _prescale(field[i, j], prescale) * cis(kphase * (fx * fx + fy * fy))
     end
 end
 
@@ -501,6 +460,7 @@ end
     xphase,
     yphase,
     scale,
+    prescale,
     ny::Int,
     nx::Int,
 )
@@ -509,7 +469,7 @@ end
     j = I[2]
 
     if i <= ny && j <= nx
-        @inbounds field[i, j] *= (scale * xphase[j]) * yphase[i]
+        @inbounds field[i, j] = _prescale(field[i, j], prescale) * ((scale * xphase[j]) * yphase[i])
     end
 end
 
@@ -670,51 +630,6 @@ end
         else
             @inbounds out[i, j] = missing
         end
-    end
-end
-
-@kernel function _ka_rectangle_mask_kernel!(
-    image,
-    xcp,
-    ycp,
-    xrp,
-    yrp,
-    cθ,
-    sθ,
-    ystart::Int,
-    xstart::Int,
-    boxny::Int,
-    boxnx::Int,
-    nsub::Int,
-)
-    I = @index(Global, NTuple)
-    bi = I[1]
-    bj = I[2]
-
-    if bi <= boxny && bj <= boxnx
-        @uniform begin
-            T = typeof(xcp)
-            inv_nsub2 = inv(T(nsub * nsub))
-        end
-        i = ystart + bi - 1
-        j = xstart + bj - 1
-        xpix = j - 1
-        ypix = i - 1
-        x0 = T(xpix) - xcp
-        y0 = T(ypix) - ycp
-        cnt = 0
-
-        for ys in 1:nsub
-            yo = y0 + _ka_subsample_offset(ys, nsub, one(T))
-            for xs in 1:nsub
-                xo = x0 + _ka_subsample_offset(xs, nsub, one(T))
-                xr = xo * cθ - yo * sθ
-                yr = xo * sθ + yo * cθ
-                cnt += (abs(xr) <= xrp && abs(yr) <= yrp)
-            end
-        end
-
-        @inbounds image[i, j] = T(cnt) * inv_nsub2
     end
 end
 
@@ -899,36 +814,6 @@ end
     end
 end
 
-@kernel function _ka_szoom_table_kernel!(
-    table,
-    mag,
-    n_out::Int,
-    k::Int,
-    dk::Int,
-)
-    I = @index(Global, NTuple)
-    row = I[1]
-    idx = I[2]
-
-    if row <= n_out && idx <= k
-        T = typeof(mag)
-        xin = T(row - 1 - (n_out ÷ 2)) / mag
-        xphase = xin - _ka_szoom_round(xin)
-        x = T(idx - 1 - (k ÷ 2)) - xphase
-
-        if abs(x) <= T(dk)
-            xpi = x * T(pi)
-            if xpi == zero(T)
-                @inbounds table[row, idx] = one(T)
-            else
-                @inbounds table[row, idx] = (sin(xpi) / xpi) * (sin(xpi / T(dk)) / (xpi / T(dk)))
-            end
-        else
-            @inbounds table[row, idx] = zero(T)
-        end
-    end
-end
-
 @kernel function _ka_szoom_tables_kernel!(
     tablex,
     tabley,
@@ -978,70 +863,6 @@ end
     end
 end
 
-@kernel function _ka_szoom_apply_kernel!(
-    out,
-    @Const(image_in),
-    @Const(table),
-    mag,
-    n_in::Int,
-    n_out::Int,
-    k::Int,
-)
-    I = @index(Global, NTuple)
-    row_out = I[1]
-    col_out = I[2]
-
-    if row_out <= n_out && col_out <= n_out
-        T = typeof(float(real(zero(eltype(out)))))
-        yin = T(row_out - 1 - (n_out ÷ 2)) / mag
-        ypix = _ka_szoom_round(yin) + T(n_in ÷ 2)
-        y1 = Base.unsafe_trunc(Int, ypix) - (k ÷ 2)
-        y2_excl = Base.unsafe_trunc(Int, ypix) + (k ÷ 2) + 1
-
-        xin = T(col_out - 1 - (n_out ÷ 2)) / mag
-        xpix = _ka_szoom_round(xin) + T(n_in ÷ 2)
-        x1 = Base.unsafe_trunc(Int, xpix) - (k ÷ 2)
-        x2_excl = Base.unsafe_trunc(Int, xpix) + (k ÷ 2) + 1
-
-        @inbounds begin
-            if y1 < 0 || y2_excl > n_in || x1 < 0 || x2_excl > n_in
-                out[row_out, col_out] = zero(eltype(out))
-            elseif eltype(image_in) <: Complex
-                acc_re = zero(T)
-                acc_im = zero(T)
-                for co in 0:(k - 1)
-                    col = x1 + co + 1
-                    s_re = zero(T)
-                    s_im = zero(T)
-                    for ro in 0:(k - 1)
-                        row = y1 + ro + 1
-                        wrow = table[row_out, ro + 1]
-                        z = image_in[row, col]
-                        s_re += T(real(z)) * wrow
-                        s_im += T(imag(z)) * wrow
-                    end
-                    wcol = table[col_out, co + 1]
-                    acc_re += s_re * wcol
-                    acc_im += s_im * wcol
-                end
-                out[row_out, col_out] = complex(acc_re, acc_im)
-            else
-                acc = zero(T)
-                for co in 0:(k - 1)
-                    col = x1 + co + 1
-                    scol = zero(T)
-                    for ro in 0:(k - 1)
-                        row = y1 + ro + 1
-                        scol += T(image_in[row, col]) * table[row_out, ro + 1]
-                    end
-                    acc += scol * table[col_out, co + 1]
-                end
-                out[row_out, col_out] = acc
-            end
-        end
-    end
-end
-
 @kernel function _ka_pixellate_kernel!(
     out,
     @Const(img),
@@ -1080,20 +901,26 @@ end
         Base.inferencebarrier(f)
 end
 
+@inline _multiply_complement(value, mask) = value * (one(mask) - mask)
+
 @inline function ka_apply_shifted_mask!(
     field::AbstractMatrix{<:Complex},
     mask::AbstractMatrix{<:Real};
     invert::Bool=false,
 )
+    return ka_apply_centered_map!(field, mask, invert ? _multiply_complement : (*))
+end
+
+@inline function ka_apply_centered_map!(field, samples, op::F) where {F}
+    Base.require_one_based_indexing(field, samples)
     backend = AK.get_backend(field)
-    launch! = _ka_launch_function(_ka_launch_shifted_mask!, backend, field, mask)
-    launch!(backend, field, mask, invert)
+    launch! = _ka_launch_function(_ka_launch_centered_map!, backend, field, samples)
+    launch!(backend, field, samples, op)
     return field
 end
 
-@inline function _ka_launch_shifted_mask!(backend, field, mask, invert)
-    ny, nx = size(field)
-    _ka_apply_shifted_mask_kernel!(backend, (16, 16))(field, mask, ny ÷ 2, nx ÷ 2, ny, nx, invert; ndrange=(ny, nx))
+@inline function _ka_launch_centered_map!(backend, field, samples, op::F) where {F}
+    _ka_apply_centered_map_kernel!(backend, (16, 16))(field, samples, op; ndrange=size(field))
     return nothing
 end
 
@@ -1212,17 +1039,16 @@ end
     return field
 end
 
-@inline function ka_copy_shifted_complex!(
-    out::AbstractMatrix{<:Complex},
-    field::AbstractMatrix{<:Complex},
-    r0::Int,
-    c0::Int,
-)
-    ny, nx = size(field)
-    oy, ox = size(out)
+@inline function ka_copy_centered!(out, field, op::F, r0::Int, c0::Int) where {F}
     backend = AK.get_backend(out)
-    _ka_copy_shifted_complex_kernel!(backend, (16, 16))(out, field, r0, c0, ny ÷ 2, nx ÷ 2, ny, nx, oy, ox; ndrange=(oy, ox))
+    launch! = _ka_launch_function(_ka_launch_copy_centered!, backend, out, field)
+    launch!(backend, out, field, op, r0, c0)
     return out
+end
+
+@inline function _ka_launch_copy_centered!(backend, out, field, op::F, r0, c0) where {F}
+    _ka_copy_centered_kernel!(backend, (16, 16))(out, field, op, r0, c0; ndrange=size(out))
+    return nothing
 end
 
 @inline function ka_shift_copy!(
@@ -1242,10 +1068,11 @@ end
     field::AbstractMatrix{<:Complex},
     k,
     dx,
+    prescale=nothing,
 )
     ny, nx = size(field)
     backend = AK.get_backend(field)
-    _ka_apply_qphase_kernel!(backend, (16, 16))(field, k, dx, ny, nx; ndrange=(ny, nx))
+    _ka_apply_qphase_kernel!(backend, (16, 16))(field, k, dx, prescale, ny, nx; ndrange=(ny, nx))
     return field
 end
 
@@ -1253,13 +1080,14 @@ end
     field::AbstractMatrix{<:Complex},
     kphase,
     dx,
+    prescale=nothing,
 )
     ny, nx = size(field)
     T = typeof(dx)
     inv_dx_y = inv(T(ny) * T(dx))
     inv_dx_x = inv(T(nx) * T(dx))
     backend = AK.get_backend(field)
-    _ka_apply_frequency_phase_kernel!(backend, (16, 16))(field, kphase, inv_dx_y, inv_dx_x, ny, nx; ndrange=(ny, nx))
+    _ka_apply_frequency_phase_kernel!(backend, (16, 16))(field, kphase, inv_dx_y, inv_dx_x, prescale, ny, nx; ndrange=(ny, nx))
     return field
 end
 
@@ -1291,6 +1119,7 @@ end
     xphase::AbstractVector{Complex{T}},
     yphase::AbstractVector{Complex{T}},
     scale::T=one(T),
+    prescale=nothing,
 ) where {T<:AbstractFloat}
     ny, nx = size(field)
     length(xphase) == nx || throw(ArgumentError("x phase length must match field width"))
@@ -1301,6 +1130,7 @@ end
         xphase,
         yphase,
         scale,
+        prescale,
         ny,
         nx;
         ndrange=(ny, nx),
@@ -1568,18 +1398,6 @@ end
     return image
 end
 
-@inline function ka_szoom_table!(
-    table::AbstractMatrix{T},
-    mag::T,
-    n_out::Int,
-    k::Int,
-    dk::Int,
-) where {T<:AbstractFloat}
-    backend = AK.get_backend(table)
-    _ka_szoom_table_kernel!(backend, (16, 16))(table, mag, n_out, k, dk; ndrange=size(table))
-    return table
-end
-
 @inline function ka_szoom_tables!(
     tablex::AbstractMatrix{T},
     tabley::AbstractMatrix{T},
@@ -1600,15 +1418,6 @@ end
         ndrange=ndrange,
     )
     return tablex, tabley
-end
-
-@inline function ka_szoom_apply!(
-    out::AbstractMatrix,
-    image_in::AbstractMatrix,
-    table::AbstractMatrix,
-    mag,
-)
-    return ka_szoom_apply!(out, image_in, table, table, mag)
 end
 
 @kernel function _ka_szoom_apply_rect_kernel!(
@@ -1715,23 +1524,4 @@ end
     scale = inv(T(f * f))
     _ka_pixellate_kernel!(backend, (16, 16))(out, img, f, scale, ny2, nx2; ndrange=(ny2, nx2))
     return out
-end
-
-@inline function ka_copy_shifted_intensity!(
-    out::AbstractMatrix,
-    field::AbstractMatrix{<:Complex},
-    r0::Int,
-    c0::Int,
-)
-    backend = AK.get_backend(out)
-    launch! = _ka_launch_function(_ka_launch_shifted_intensity!, backend, out, field)
-    launch!(backend, out, field, r0, c0)
-    return out
-end
-
-@inline function _ka_launch_shifted_intensity!(backend, out, field, r0, c0)
-    ny, nx = size(field)
-    oy, ox = size(out)
-    _ka_copy_shifted_intensity_kernel!(backend, (16, 16))(out, field, r0, c0, ny ÷ 2, nx ÷ 2, ny, nx, oy, ox; ndrange=(oy, ox))
-    return nothing
 end

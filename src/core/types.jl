@@ -117,6 +117,7 @@ function WaveFront(
     beam_diameter_m::T,
     ws::WS,
 ) where {T<:AbstractFloat,A<:AbstractMatrix{Complex{T}},WS<:ProperWorkspace{T}}
+    _check_device_output(field)
     return WaveFront(
         field,
         _entrance_geometry(wavelength_m, sampling_m, z_m, beam_diameter_m)...,

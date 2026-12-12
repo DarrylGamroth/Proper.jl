@@ -285,6 +285,31 @@ instantiation, and one priming launch. `launch_cuda_graph!` is asynchronous and
 returns the graph object. Subsequent work on the same CUDA stream consumes the
 new optical output without a host synchronization.
 
+For a fixed entrance pupil, load FITS assets and validate the normalization
+before capture. `prop_define_entrance` reads total power on the host to reject
+invalid inputs. Keep changing amplitudes and OPDs in preallocated device
+matrices that match the field precision and do not overlap the field. Proper
+reads these centered maps in FFT order as it updates each sample. An overlapping
+map needs a snapshot, which may allocate if the field occupies FFT scratch.
+Use `prop_end!` with a disjoint output to keep the result on the device.
+
+For unit illumination, reset the wavefront and apply both centered maps in
+one pass. Smaller square maps are zero padded about pixel `fld(n, 2) + 1`.
+The maps must match each other in shape and the wavefront in real precision
+and backend. This operation does not normalize the pupil.
+
+```julia
+prop_begin!(wf, diameter_m, wavelength_m, amplitude, opd_m; beam_diam_fraction=0.5)
+prop_end!(output, wf; noabs=true)
+```
+
+The two cuFFT plans in a context reuse one work area on cuFFT.jl 6.6.
+Use an independent context and field per concurrent execution. A second
+stream may use the same buffers only after the first stream finishes with
+them. Prepare the field, plans and work area before capture. The
+[WFIRST Phase B example](WFIRST_PHASEB_CONFIG_MATRIX.md) shows how to do
+this for a full prescription.
+
 The graph retains the operation and its positional arguments to keep their
 device buffers alive. Those buffers may receive new contents in place, but the
 following changes require recapture:
@@ -303,9 +328,10 @@ graph. For a combined application graph, retain the ordinary uncaptured
 `propagate_optical_path!` entry point and let the outer HIL layer capture AOS,
 Proper, and downstream device work together. Do not begin a nested capture.
 
-The steady launch, excluding synchronization, is expected to allocate zero host
-bytes after warmup. Synchronization wrappers can have a small CUDA.jl host
-allocation and should be measured separately.
+After warmup, `launch_cuda_graph!` must allocate zero host bytes on both
+the current stream and an explicitly supplied stream. Proper uses
+`CUDA.launch` to preserve stream ordering and memory ownership. Measure
+synchronization separately.
 
 ## HIP Graph Execution
 
@@ -443,8 +469,8 @@ Prepared precision selection and vector-of-prepared-runs execution are public
 capabilities because they control storage and ownership, not because of one
 device-specific benchmark result. Measure the target CPU or GPU with
 `scripts/benchmark_cpu_gpu.sh`; generated reports capture the available backend
-and workload configuration. This machine currently validates AMDGPU but has no
-CUDA device.
+and workload configuration. See the [GPU dispatch review](GPU_DISPATCH_REVIEW.md)
+for the measured configurations.
 
 ## Asset Injection Contract
 When a `PreparedModel` resolves assets for a slot:

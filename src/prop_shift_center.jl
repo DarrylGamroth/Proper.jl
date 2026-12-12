@@ -10,13 +10,6 @@ function prop_shift_center(a::AbstractMatrix; inverse::Bool=false)
     return prop_shift_center!(out, a; inverse=inverse)
 end
 
-function prop_shift_center!(out::AbstractMatrix{T}, a::AbstractMatrix; inverse::Bool=false) where {T}
-    size(out) == size(a) || throw(ArgumentError("output size must match input size"))
-    sy = _center_shift_amount(size(a, 1), inverse)
-    sx = _center_shift_amount(size(a, 2), inverse)
-    return _prop_shift_center!(_shift_center_exec_style(typeof(out), typeof(a), size(a, 1), size(a, 2)), out, a, sy, sx)
-end
-
 """
     prop_shift_center!(out, a; inverse=false)
 
@@ -24,18 +17,26 @@ Circularly shift `a` between origin ordering and centered ordering, writing the
 result to `out`.
 
 # Arguments
-- `out`: destination array with the same size as `a`
+- `out`: non-overlapping destination with the same size and backend as `a`
 - `a`: input array
 
 # Keywords
 - `inverse`: when `true`, shift from centered ordering back to origin ordering
 """
-function prop_shift_center!(out::StridedMatrix{T}, a::StridedMatrix; inverse::Bool=false) where {T}
+function prop_shift_center!(out::AbstractMatrix{T}, a::AbstractMatrix; inverse::Bool=false) where {T}
     size(out) == size(a) || throw(ArgumentError("output size must match input size"))
+    same_backend_style(typeof(out), typeof(a)) || throw(ArgumentError("shift requires arrays on the same backend"))
+    Base.require_one_based_indexing(out, a)
+    isempty(out) && return out
+    Base.mightalias(out, a) && throw(ArgumentError("shift requires non-overlapping input and output"))
+    _check_device_output(out)
     sy = _center_shift_amount(size(a, 1), inverse)
     sx = _center_shift_amount(size(a, 2), inverse)
-    return shift_copy!(out, a, sy, sx)
+    return _prop_shift_center!(_shift_center_exec_style(typeof(out), typeof(a), size(a, 1), size(a, 2)), out, a, sy, sx)
 end
+
+@inline _prop_shift_center!(::ShiftLoopStyle, out::StridedMatrix, a::StridedMatrix, sy::Integer, sx::Integer) =
+    shift_copy!(out, a, sy, sx)
 
 @inline function _prop_shift_center!(::ShiftLoopStyle, out::AbstractMatrix{T}, a::AbstractMatrix, sy::Integer, sx::Integer) where {T}
     @inbounds for j in axes(a, 2)
@@ -61,9 +62,17 @@ end
     # Planned FFT propagation publishes the complex FFT scratch as the live
     # wavefront field. Centering a complex map into that same storage would
     # destroy the field before the caller can apply the map.
-    if scratch === wf.field || scratch === a
+    if Base.mightalias(scratch, wf.field) || Base.mightalias(scratch, a)
         return prop_shift_center(a; inverse=inverse)
     end
     prop_shift_center!(scratch, a; inverse=inverse)
     return scratch
+end
+
+# Read centered samples directly in the field update. Mixed precision keeps
+# the existing workspace conversion, and overlapping maps need a snapshot.
+@inline function _can_apply_centered_map(wf::WaveFront{T}, samples::AbstractMatrix) where {T}
+    _check_device_output(wf.field)
+    return _device_array(typeof(wf.field)) && same_backend_style(typeof(wf.field), typeof(samples)) &&
+        eltype(samples) in (T, Complex{T}) && !Base.mightalias(wf.field, samples)
 end

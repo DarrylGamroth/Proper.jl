@@ -1,18 +1,16 @@
 using CUDA
 using Proper
 
-struct PreparedCUDAOpticalPath{W,A,P,O}
+struct PreparedCUDAOpticalPath{W,P,O}
     wavefront::W
-    entrance_field::A
     amplitude::P
     opd_m::P
     output::O
 end
 
 function propagate_optical_path!(path::PreparedCUDAOpticalPath)
-    copyto!(path.wavefront.field, path.entrance_field)
-    prop_multiply(path.wavefront, path.amplitude)
-    prop_add_phase(path.wavefront, path.opd_m)
+    wf = path.wavefront
+    prop_begin!(wf, wf.beam_diameter_m, wf.wavelength_m, path.amplitude, path.opd_m)
     prop_end!(path.output, path.wavefront; noabs=true)
     return path.output
 end
@@ -23,17 +21,15 @@ function cuda_graph_prepared_demo(; gridsize::Integer=256, warmup::Integer=10)
 
     T = Float32
     wavelength_m = T(1.55e-6)
-    entrance_field = CUDA.fill(Complex{T}(1), gridsize, gridsize)
     wavefront = Proper.WaveFront(
-        similar(entrance_field),
+        CUDA.CuMatrix{Complex{T}}(undef, gridsize, gridsize),
         wavelength_m,
         T(15e-6),
         zero(T),
-        one(T),
+        T(gridsize) * T(15e-6) / 2,
     )
     path = PreparedCUDAOpticalPath(
         wavefront,
-        entrance_field,
         CUDA.ones(T, gridsize, gridsize),
         CUDA.zeros(T, gridsize, gridsize),
         CUDA.zeros(Complex{T}, gridsize, gridsize),
@@ -44,8 +40,7 @@ function cuda_graph_prepared_demo(; gridsize::Integer=256, warmup::Integer=10)
     # A new frame changes existing device-buffer contents, not their identities.
     fill!(path.opd_m, T(10e-9))
     launch_cuda_graph!(graph)
-    CUDA.synchronize()
-    return Array(path.output), graph
+    return path.output, graph
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

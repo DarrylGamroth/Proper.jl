@@ -143,16 +143,16 @@ Each successful backend writes:
   the tagged raw HdrHistogram interval logs.
 
 Generated reports are intentionally ignored by Git and uploaded as CI
-artifacts. The benchmark-only `HdrHistogram.jl` dependency is isolated under
-`bench/latency/` and pinned to an exact source revision in Julia-version-specific
-manifests. It is not a package runtime dependency.
+artifacts. The `[sources]` entry in `bench/latency/Project.toml` pins the
+benchmark-only `HdrHistogram.jl` dependency to an exact Git revision. The
+harness checks the revision Julia loaded.
 
 Test the deterministic harness without running an optical workload:
 
 ```sh
-julia +1.10 --startup-file=no --project=bench/latency \
-  bench/latency/test/runtests.jl
-julia +1.12 --startup-file=no --project=bench/latency \
+julia +1.13 --startup-file=no --project=bench/latency \
+  -e 'using Pkg; Pkg.instantiate()'
+julia +1.13 --startup-file=no --project=bench/latency \
   bench/latency/test/runtests.jl
 ```
 
@@ -163,7 +163,7 @@ backend, precision, grid, thread count, and Julia version:
 
 | Area | Permutations | Evidence | Status | Notes |
 | --- | --- | --- | --- | --- |
-| Histogram contract | Julia 1.10, 1.12 | deterministic CI tests for timing boundaries, range failure, percentile support, aggregation, and log round-trip | Covered | independent of optical hardware |
+| Histogram contract | Julia 1.13 | deterministic CI tests for timing boundaries, range failure, percentile support, aggregation, and log round-trip | Covered | independent of optical hardware |
 | CPU prepared execution | Float64 | scheduled correctness-gated 512-grid collection plus local smoke | Covered | shared CI artifacts are not regression gates |
 | CPU prepared execution | Float32 | local correctness smoke | Gap | add automated optical integration coverage when Float32 latency becomes a maintained deployment contract |
 | AMDGPU prepared execution | Float64, Float32 | local CPU-oracle and repeatability smoke on the available AMD GPU | Gap | requires a maintained AMDGPU runner for durable CI coverage |

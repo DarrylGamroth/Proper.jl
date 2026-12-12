@@ -7,6 +7,11 @@ end
 """Add wavefront phase-error map in meters at current sampling."""
 function prop_add_phase(wf::WaveFront, phase_error::AbstractMatrix)
     size(phase_error) == size(wf.field) || throw(ArgumentError("phase size must match wavefront"))
+    if _can_apply_centered_map(wf, phase_error)
+        coefficient = 2pi / wf.wavelength_m
+        ka_apply_centered_map!(wf.field, phase_error, (value, opd) -> value * cis(coefficient * opd))
+        return wf
+    end
     ph = shift_center_for_wavefront!(wf, phase_error; inverse=true)
     @inbounds wf.field .*= cis.((2pi / wf.wavelength_m) .* ph)
     return wf
@@ -45,20 +50,18 @@ end
     return ComplexF32(value * cis(angle))
 end
 
-@kernel function _apply_phase_kernel!(field, phase, coefficient)
-    index = @index(Global, Linear)
-    if index <= length(field)
-        @inbounds field[index] = _phase_value_f32(field[index], phase[index], coefficient)
-    end
-end
+@inline (phase::_PreparedPhase)(value, opd) = _phase_value_f32(value, opd, phase.coefficient)
 
 _apply_phase!(wf, phase_error, ::Nothing) = prop_add_phase(wf, phase_error)
 function _apply_phase!(wf::WaveFront{Float32}, phase_error::AbstractMatrix{Float32}, prepared::_PreparedPhase)
     size(phase_error) == size(wf.field) || throw(ArgumentError("phase size must match wavefront"))
     wf.wavelength_m == prepared.wavelength_m || throw(ArgumentError("prepared phase wavelength changed"))
     Base.require_one_based_indexing(wf.field, phase_error)
-    phase = shift_center_for_wavefront!(wf, phase_error; inverse=true)
-    _apply_phase_kernel!(get_backend(wf.field), 256)(wf.field, phase, prepared.coefficient;
-        ndrange=length(wf.field))
+    if _can_apply_centered_map(wf, phase_error)
+        ka_apply_centered_map!(wf.field, phase_error, prepared)
+    else
+        phase = shift_center_for_wavefront!(wf, phase_error; inverse=true)
+        broadcast!(prepared, wf.field, wf.field, phase)
+    end
     return wf
 end

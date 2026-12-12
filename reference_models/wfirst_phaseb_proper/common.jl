@@ -37,8 +37,8 @@ struct PhaseBSPCPreparedAssets
     pupil_mask::Matrix{Float64}
     lyot::Matrix{Float64}
     fpm::Matrix{ComplexF64}
-    forward_mft::PhaseBMFTPlan
-    inverse_mft::PhaseBMFTPlan
+    forward_mft::PhaseBCPUMFTPlan
+    inverse_mft::PhaseBCPUMFTPlan
     workspace::PhaseBModelWorkspace
 end
 
@@ -170,6 +170,34 @@ end
 
 @inline phaseb_half_shift!(out::AbstractMatrix{T}, input::AbstractMatrix) where {T} = Proper.half_shift_copy!(out, input)
 @inline phaseb_reverse_shift1!(out::AbstractMatrix{ComplexF64}, input::AbstractMatrix{<:Complex}) = Proper.reverse_shift1!(out, input)
+
+@inline _phaseb_begin!(::PhaseBModelWorkspace, diam, λm, n, pupil_diam_pix) =
+    prop_begin(diam, λm, n; beam_diam_fraction=pupil_diam_pix / n)
+@inline _phaseb_entrance!(f, ::Nothing, wf) = f(wf)
+@inline _phaseb_apply_optic!(f, ::Nothing, wf, key) = f(wf)
+@inline _phaseb_execution_config(::Nothing, args...; kwargs...) = _phaseb_config(args...; kwargs...)
+@inline _phaseb_setup_samples(::Nothing, optics, name) = getproperty(optics, name)
+
+@inline function _phaseb_fixed_optic!(f, execution, wf, key, args...; kwargs...)
+    return _phaseb_apply_optic!(execution, wf, key) do optic
+        f(optic, args...; kwargs...)
+    end
+end
+
+@inline function _phaseb_hlc_pattern!(execution, wf, shared, key)
+    return _phaseb_apply_optic!(execution, wf, key) do optic
+        prop_add_phase(optic, _phaseb_setup_samples(execution, shared, key))
+    end
+end
+
+@inline phaseb_fft_order_resize!(::PhaseBModelWorkspace, out, input) = phaseb_fft_order_resize!(out, input)
+@inline phaseb_reverse_shift1!(::PhaseBModelWorkspace, out, input) = phaseb_reverse_shift1!(out, input)
+
+function _phaseb_magnify!(ws::PhaseBModelWorkspace, input, mag)
+    ctx = active_run_context()
+    return ctx === nothing ? prop_magnify!(ws.output, input, mag; AMP_CONSERVE=true) :
+           prop_magnify!(ws.output, input, mag, ctx; AMP_CONSERVE=true)
+end
 
 function phaseb_fft_cache_ctor(n::Integer; flags=FFTW.MEASURE)
     return Proper.CenteredFFTCache(Float64, n; flags=flags)
@@ -309,7 +337,7 @@ end
     return PhaseBPreparedAssets(shared, _nearest_occulter(shared, λm), PhaseBModelWorkspace(output_dim))
 end
 
-function prepare_phaseb_spc_assets(cfg::NamedTuple, λm::Real, output_dim::Integer; compact::Bool=false)
+function _phaseb_spc_optics(cfg::NamedTuple, λm::Real; compact::Bool=false)
     pupil = phaseb_prepare_static(Float64.(_phaseb_python_fits(cfg.pupil_file)), cfg.n_default, Float64)
     pupil_mask = cfg.pupil_mask_file === nothing ? zeros(Float64, cfg.n_default, cfg.n_default) :
         phaseb_prepare_static(Float64.(_phaseb_python_fits(cfg.pupil_mask_file)), compact ? cfg.n_small : cfg.n_default, Float64)
@@ -325,7 +353,12 @@ function prepare_phaseb_spc_assets(cfg::NamedTuple, λm::Real, output_dim::Integ
     inverse_out = compact ? Int(round(pupil_diam_pix / 2)) : cfg.n_to_fpm
     inverse_diam = compact ? pupil_diam_pix / 2 : pupil_diam_pix
     inverse_mft = prepare_phaseb_mft_plan(nfpm, fpm_sampling_lam, inverse_diam, inverse_out, +1)
-    return PhaseBSPCPreparedAssets(pupil, pupil_mask, lyot, fpm, forward_mft, inverse_mft, PhaseBModelWorkspace(output_dim))
+    return (; pupil, pupil_mask, lyot, fpm, forward_mft, inverse_mft)
+end
+
+function prepare_phaseb_spc_assets(cfg::NamedTuple, λm::Real, output_dim::Integer; compact::Bool=false)
+    optics = _phaseb_spc_optics(cfg, λm; compact)
+    return PhaseBSPCPreparedAssets(values(optics)..., PhaseBModelWorkspace(output_dim))
 end
 
 function prepare_phaseb_pupil_assets(cfg::NamedTuple, output_dim::Integer)

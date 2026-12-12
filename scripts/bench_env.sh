@@ -16,7 +16,7 @@ ensure_bench_env() {
       using TOML
       project = TOML.parsefile(Base.active_project())
       sources = get(project, "sources", Dict{String,Any}())
-      if VERSION < v"1.11" || !haskey(sources, "Proper")
+      if !haskey(sources, "Proper")
         Pkg.develop(Pkg.PackageSpec(path=ENV["PROPER_REPO_ROOT"]))
       end
       Pkg.instantiate()
