@@ -936,8 +936,12 @@ end
         Proper._fill_szoom_table_loop!(table_loop, mag)
         second_table_ka = similar(table_ka)
         Proper.ka_szoom_tables!(table_ka, second_table_ka, mag, Proper.SZOOM_K, Proper.SZOOM_DK)
-        @test second_table_ka == table_loop
-        @test isapprox(table_ka, table_loop; atol=0, rtol=0)
+        # Identical axes in the same kernel must agree exactly. Julia and
+        # OpenCL can round the two sinc factors differently. Bound each
+        # coefficient separately, keeping the zero weights exact.
+        @test second_table_ka == table_ka
+        weight_rtol = 4eps(Float32)
+        @test all(isapprox.(table_ka, table_loop; atol=0f0, rtol=weight_rtol))
         Proper.ka_szoom_apply!(szoom_ka, img, table_ka, second_table_ka, mag)
         @test isapprox(szoom_ka, szoom_loop; atol=1e-6, rtol=1e-6)
 
@@ -951,8 +955,8 @@ end
         Proper._fill_szoom_table_loop!(tablex_loop, mag)
         Proper._fill_szoom_table_loop!(tabley_loop, mag)
         Proper.ka_szoom_tables!(tablex_ka, tabley_ka, mag, Proper.SZOOM_K, Proper.SZOOM_DK)
-        @test isapprox(tablex_ka, tablex_loop; atol=0, rtol=0)
-        @test isapprox(tabley_ka, tabley_loop; atol=0, rtol=0)
+        @test all(isapprox.(tablex_ka, tablex_loop; atol=0f0, rtol=weight_rtol))
+        @test all(isapprox.(tabley_ka, tabley_loop; atol=0f0, rtol=weight_rtol))
         Proper.ka_szoom_apply!(rect_ka, rect_img, tablex_ka, tabley_ka, mag)
         @test isapprox(rect_ka, rect_loop; atol=1e-6, rtol=1e-6)
     end

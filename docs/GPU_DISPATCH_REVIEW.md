@@ -110,6 +110,13 @@ capture and live DM cases. A first HIP run failed on a test-only
 device broadcast pattern fixed the fixture. All 36 consecutive-join checks
 then passed on each GPU with no change to HIP execution policy.
 
+**Release checks.** On macOS and Windows, the Float32 sinc weights from
+the paired OpenCL kernel also showed small differences from the Julia
+loop. The output images passed the original checks. The table test now
+compares identical axes in the same kernel exactly and checks each weight
+against Julia with relative tolerance `4eps(Float32)` and zero absolute
+tolerance. The interpolation, image and Python parity criteria are unchanged.
+
 ## Implementation and verification on 2026-12-11
 
 The follow-up used the original `main` workspace at the same revision.
@@ -127,7 +134,7 @@ line numbers refer to revision `7511642`.
 | GPU-04 | Implemented. CUDA traces show one kernel each for amplitude, phase, addition, multiplication, division and complex multiplication after propagation. Same-precision disjoint device inputs bypass shifted scratch. The earlier example with an independent complex entrance now takes three kernels and a copy. The unit-illumination example eliminates that copy as well. |
 | GPU-05, GPU-07 | Implemented shared signed FFT execution and shared GPU PTP execution. Normalization precedes the spatial phase or small-grid frequency phase in the same kernel. The two 512² workloads now launch six and 38 kernels respectively. Restoring the benchmark snapshot still requires one device copy. |
 | GPU-06 | Implemented. Two 256² Float32 runs now show only two fills and two output kernels. Both 262,144-byte self-copies disappeared. Distinct buffers and different planes still require a copy. |
-| GPU-08, GPU-09 | Implemented shared device policy and cubic routing. Zoom tests cover the paired production tables with exact comparisons. Removed unused single-table, square-zoom and rectangle kernels. |
+| GPU-08, GPU-09 | Implemented shared device policy and cubic routing. Zoom tests cover the paired production tables. Removed unused single-table, square-zoom and rectangle kernels. |
 
 The [CUDA example](https://github.com/DarrylGamroth/Proper.jl/blob/main/examples/cuda_graph_prepared.jl) returns the live device
 output. A profile at 256² found exactly three kernels and no copies in both
