@@ -24,8 +24,8 @@ function _prop_ptp_fft!(
     pfft, pbfft = ensure_fft_plans!(ws, ny, nx, fft_planning_style(ctx))
     padded = _padded_propagation_ffts!(ws, pfft, pbfft)
     _propagation_fft!(f, pfft, padded)
-    T = typeof(float(dx))
-    _apply_fft_quadratic_phase_strided!(f, T(kphase), T(dx), qphase_workspace(ctx), inv(T(n)))
+    T = real(eltype(f))
+    _apply_fft_quadratic_phase_strided!(f, kphase, dx, qphase_workspace(ctx), inv(T(n)))
 
     _propagation_fft!(f, pbfft, padded)
     rmul!(f, inv(T(n)))
@@ -46,9 +46,9 @@ function _prop_ptp_fft!(
 )
     f = prepare_fft_field!(ws, wf.field, ny, nx)
     pfft, pbfft = ensure_fft_plans!(ws, ny, nx, fft_planning_style(ctx))
-    T = typeof(float(dx))
+    T = real(eltype(f))
     _device_fft!(fft_style(ctx), f, pfft)
-    _apply_fft_quadratic_phase_ka!(f, kphase, T(dx), qphase_workspace(ctx), inv(T(n)))
+    _apply_fft_quadratic_phase_ka!(f, kphase, dx, qphase_workspace(ctx), inv(T(n)))
     _device_fft!(fft_style(ctx), f, pbfft)
     ka_scale_field!(f, inv(T(n)))
     return _publish_device_fft!(wf, f)
@@ -69,8 +69,10 @@ function _prop_ptp_fft!(
     f = fft(wf.field) ./ length(wf.field)
     f .*= n
 
-    rho2 = backend_adapt(f, ensure_rho2_map!(ws, ny, nx, dx))
-    f .*= cis.(kphase .* rho2)
+    # The FFT workspace caches frequency coordinates at field precision.
+    rho2 = typeof(dx) === real(eltype(f)) ? ensure_rho2_map!(ws, ny, nx, dx) :
+        fft_order_rho2_map(ny, nx, dx)
+    f .*= cis.(kphase .* backend_adapt(f, rho2))
 
     wf.field .= ifft(f) .* length(wf.field)
     wf.field ./= n

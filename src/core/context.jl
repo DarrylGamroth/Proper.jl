@@ -217,7 +217,7 @@ end
     dz::Real,
     ::TrackCarrierPhase,
 ) where {T<:AbstractFloat}
-    P = promote_type(T, typeof(float(dz)))
+    P = promote_type(typeof(wf.wavelength_m), typeof(float(dz)))
     wavelength = P(wf.wavelength_m)
     reduced_distance = rem(P(dz), wavelength, RoundNearest)
     factor = Complex{T}(cispi(P(2) * reduced_distance / wavelength))

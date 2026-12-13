@@ -72,14 +72,14 @@ end
     dr = inv(rad_pix)
     hi = rad_pix * (one(T) + dr)
     lo = rad_pix * (one(T) - dr)
-    limit = rad_pix * T(1 + 1e-10)
+    limit2 = rad_pix^2 * _ellipse_squared_limit(T)
     return CircleGeometry(
         xoffset_pix,
         yoffset_pix,
         rad_pix,
         hi * hi,
         lo > zero(T) ? (lo * lo) : -one(T),
-        limit * limit,
+        limit2,
     )
 end
 
@@ -140,7 +140,7 @@ end
     opts::CircleOptions,
     invert::Bool,
 ) where {T<:AbstractFloat}
-    geom = circle_geometry(T, wf, radius, xc, yc, opts)
+    geom = circle_geometry(typeof(wf.sampling_m), wf, radius, xc, yc, opts)
     return _apply_shifted_circle!(circle_center_exec_style(geom), wf, geom, opts.dark, invert)
 end
 

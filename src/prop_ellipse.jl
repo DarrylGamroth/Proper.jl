@@ -4,6 +4,9 @@ struct EllipseOptions{T<:AbstractFloat}
     rotation::T
 end
 
+# The tolerance applies to the normalized squared distance, for circles too.
+@inline _ellipse_squared_limit(::Type{T}) where {T} = T(1 + 1e-10)
+
 struct EllipseGeometry{T<:AbstractFloat}
     xcenter_pix::T
     ycenter_pix::T
@@ -96,7 +99,7 @@ end
         cost,
         one(T) + dr,
         one(T) - dr,
-        T(1 + 1e-10),
+        _ellipse_squared_limit(T),
         minx_pix,
         maxx_pix,
         miny_pix,
@@ -156,7 +159,7 @@ function _prop_ellipse!(
     size(image) == (n, n) || throw(ArgumentError("output size must match wavefront grid"))
 
     nsub = antialias_subsampling()
-    T = eltype(image)
+    T = promote_type(eltype(image), typeof(wf.sampling_m))
     geom = ellipse_geometry(T, wf, xradius, yradius, xc, yc, opts)
     fill!(image, opts.dark ? one(T) : zero(T))
 
@@ -184,7 +187,7 @@ function _prop_ellipse!(
     n = prop_get_gridsize(wf)
     size(image) == (n, n) || throw(ArgumentError("output size must match wavefront grid"))
 
-    T = eltype(image)
+    T = promote_type(eltype(image), typeof(wf.sampling_m))
     geom = ellipse_geometry(T, wf, xradius, yradius, xc, yc, opts)
 
     return ka_ellipse_mask!(
@@ -322,7 +325,7 @@ end
     opts::EllipseOptions,
     invert::Bool,
 ) where {T<:AbstractFloat}
-    geom = ellipse_geometry(T, wf, xradius, yradius, xc, yc, opts)
+    geom = ellipse_geometry(typeof(wf.sampling_m), wf, xradius, yradius, xc, yc, opts)
     ka_apply_shifted_ellipse!(
         wf.field,
         geom.xcenter_pix,

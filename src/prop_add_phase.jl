@@ -26,8 +26,8 @@ function _prepare_phase(wf::WaveFront{Float32})
         _PreparedPhase(wf.wavelength_m, 2pi / wf.wavelength_m) : nothing
 end
 
-struct _PreparedPhase
-    wavelength_m::Float32
+struct _PreparedPhase{G}
+    wavelength_m::G
     coefficient::Float64
 end
 

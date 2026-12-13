@@ -19,10 +19,11 @@ function prop_begin(
 end
 
 """
-    prop_begin!(field, diam, wavelength_m; beam_diam_fraction=0.5, context=nothing, workspace=nothing)
+    prop_begin!(field, diam, wavelength_m; beam_diam_fraction=0.5, geometry_type=real(eltype(field)), context=nothing, workspace=nothing)
 
 Initialize a wavefront at the entrance pupil using caller-owned complex
-`field` storage.
+`field` storage. Set `geometry_type=Float64` to retain double precision for
+positions, sampling and phase coefficients with a `ComplexF32` field and FFTs.
 
 This is the mutating counterpart to `prop_begin` for prepared or low-latency
 loops that need to avoid allocating a fresh wavefront field each run.
@@ -32,6 +33,7 @@ function prop_begin!(
     diam::Real,
     wavelength_m::Real;
     beam_diam_fraction::Real=0.5,
+    geometry_type::Type{<:AbstractFloat}=real(eltype(field)),
     context::Union{Nothing,RunContext}=nothing,
     workspace::Union{Nothing,ProperWorkspace}=nothing,
 )
@@ -39,12 +41,12 @@ function prop_begin!(
     n > 0 && size(field, 2) == n || throw(ArgumentError("field must be a non-empty square matrix"))
     _check_device_output(field)
     ws = resolve_run_workspace(context, workspace)
-    WT = real(eltype(field))
-    λ = WT(wavelength_m)
-    d = WT(diam)
-    sampling = _entrance_sampling(WT, d, n, beam_diam_fraction)
-    fill!(field, complex(one(WT), zero(WT)))
-    return ws === nothing ? WaveFront(field, λ, sampling, zero(λ), d) : WaveFront(field, λ, sampling, zero(λ), d, ws)
+    λ = geometry_type(wavelength_m)
+    d = geometry_type(diam)
+    sampling = _entrance_sampling(geometry_type, d, n, beam_diam_fraction)
+    wf = ws === nothing ? WaveFront(field, λ, sampling, zero(λ), d) : WaveFront(field, λ, sampling, zero(λ), d, ws)
+    fill!(field, one(eltype(field)))
+    return wf
 end
 
 """
@@ -65,18 +67,18 @@ function prop_begin!(
     field = wf.field
     n = size(field, 1)
     n > 0 && size(field, 2) == n || throw(ArgumentError("wavefront field must be a non-empty square matrix"))
-    λ = T(wavelength_m)
-    d = T(diam)
-    sampling = _entrance_sampling(T, d, n, beam_diam_fraction)
+    G = typeof(wf.wavelength_m)
+    λ, d = G(wavelength_m), G(diam)
+    sampling = _entrance_sampling(G, d, n, beam_diam_fraction)
     fill!(field, complex(one(T), zero(T)))
     return _reset_entrance_geometry!(wf, λ, sampling, d)
 end
 
-@inline function _reset_entrance_geometry!(wf::WaveFront{T}, λ, sampling, d) where {T}
+@inline function _reset_entrance_geometry!(wf::WaveFront, λ, sampling, d)
     (wf.wavelength_m, wf.sampling_m, wf.z_m, wf.beam_diameter_m,
         wf.z_w0_m, wf.w0_m, wf.z_rayleigh_m, wf.current_fratio,
         wf.reference_surface, wf.beam_type_old, wf.propagator_type, wf.rayleigh_factor) =
-        _entrance_geometry(λ, sampling, zero(T), d)
+        _entrance_geometry(λ, sampling, zero(λ), d)
     return wf
 end
 
@@ -148,10 +150,11 @@ function _begin_entrance!(wf::WaveFront{T}, diam, wavelength_m, fraction,
         end
         Base.mightalias(retained...) && throw(ArgumentError("retained entrance maps overlap"))
     end
-    λ, d = T(wavelength_m), T(diam)
+    G = typeof(wf.wavelength_m)
+    λ, d = G(wavelength_m), G(diam)
     phase === nothing || phase.wavelength_m == λ || throw(ArgumentError("prepared phase wavelength changed"))
     factor = phase === nothing ? 2pi / λ : phase
-    sampling = _entrance_sampling(T, d, n, fraction)
+    sampling = _entrance_sampling(G, d, n, fraction)
     _entrance_kernel!(get_backend(field),(16,16))(
         field, amplitude, opd, factor, retained, sample, grid; ndrange=size(field))
     return _reset_entrance_geometry!(wf, λ, sampling, d)

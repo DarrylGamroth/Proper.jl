@@ -15,7 +15,7 @@ end
     return field
 end
 
-@inline function _fill_fft_order_axis_phase!(phase::AbstractVector{Complex{T}}, n::Int, spacing::T, k::T) where {T<:AbstractFloat}
+@inline function _fill_fft_order_axis_phase!(phase::AbstractVector{Complex{T}}, n::Int, spacing::Real, k::Real) where {T<:AbstractFloat}
     @inbounds for p in 1:n
         x0 = _shifted_index_0based(p - 1, n) * spacing
         phase[p] = cis(k * x0 * x0)
@@ -60,17 +60,18 @@ end
 
 @inline function _apply_fft_quadratic_phase_strided!(
     field::AbstractMatrix{Complex{T}},
-    kphase::T,
-    dx::T,
+    kphase::Real,
+    dx::Real,
     ws::QPhaseWorkspace{T},
     scale::T=one(T),
 ) where {T<:AbstractFloat}
     ny, nx = size(field)
-    inv_dy = inv(T(ny) * dx)
-    inv_dx = inv(T(nx) * dx)
+    inv_dy = inv(ny * dx)
+    inv_dx = inv(nx * dx)
     xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
-    _fill_fft_order_axis_phase!(xphase, nx, inv_dx, kphase)
-    _fill_fft_order_axis_phase!(yphase, ny, inv_dy, kphase)
+    k = oftype(dx, kphase)
+    _fill_fft_order_axis_phase!(xphase, nx, inv_dx, k)
+    _fill_fft_order_axis_phase!(yphase, ny, inv_dy, k)
     _apply_separable_phase!(field, xphase, yphase, scale)
     return field
 end
@@ -78,8 +79,8 @@ end
 @inline function _apply_separable_quadratic_phase_ka!(
     field::AbstractMatrix{Complex{T}},
     k::Real,
-    spacing_y::T,
-    spacing_x::T,
+    spacing_y::Real,
+    spacing_x::Real,
     ws::QPhaseWorkspace{T},
     scale::T=one(T),
     prescale=nothing,
@@ -94,14 +95,16 @@ end
 @inline function _apply_fft_quadratic_phase_ka!(
     field::AbstractMatrix{Complex{T}},
     kphase::Real,
-    dx::T,
+    dx::Real,
     ws::QPhaseWorkspace{T},
     scale::T=one(T),
 ) where {T<:AbstractFloat}
     ny, nx = size(field)
-    if ka_separable_phase_enabled(typeof(field), ny, nx)
-        inv_dy = inv(T(ny) * dx)
-        inv_dx = inv(T(nx) * dx)
+    # Evaluate high-precision phases on two axes and round each phasor once
+    # into the workspace. The full-grid multiplication stays at field precision.
+    if typeof(dx) !== T || ka_separable_phase_enabled(typeof(field), ny, nx)
+        inv_dy = inv(ny * dx)
+        inv_dx = inv(nx * dx)
         return _apply_separable_quadratic_phase_ka!(field, kphase, inv_dy, inv_dx, ws, scale)
     end
     ka_apply_frequency_phase!(field, kphase, dx, scale)
@@ -123,9 +126,9 @@ end
     end
     T = float(real(eltype(wf.field)))
     k = pi / (wf.wavelength_m * float(c))
-    dx = T(wf.sampling_m)
+    dx = wf.sampling_m
     ny, nx = size(wf.field)
-    if ka_separable_qphase_enabled(typeof(wf.field), ny, nx)
+    if typeof(dx) !== T || ka_separable_qphase_enabled(typeof(wf.field), ny, nx)
         _apply_separable_quadratic_phase_ka!(wf.field, k, dx, dx, qphase_workspace(ctx), one(T), prescale)
     else
         ka_apply_qphase!(wf.field, k, dx, prescale)

@@ -28,20 +28,22 @@ end
     return pt
 end
 
-mutable struct WaveFront{T,A<:AbstractMatrix{Complex{T}},WS<:ProperWorkspace{T}}
+# Axial coordinates can be large compared with the distance to a waist.
+# G controls the reference geometry independently of the field and FFT type T.
+mutable struct WaveFront{T,A<:AbstractMatrix{Complex{T}},WS<:ProperWorkspace{T},G<:AbstractFloat}
     field::A
-    wavelength_m::T
-    sampling_m::T
-    z_m::T
-    beam_diameter_m::T
-    z_w0_m::T
-    w0_m::T
-    z_rayleigh_m::T
-    current_fratio::T
+    wavelength_m::G
+    sampling_m::G
+    z_m::G
+    beam_diameter_m::G
+    z_w0_m::G
+    w0_m::G
+    z_rayleigh_m::G
+    current_fratio::G
     reference_surface::ReferenceSurface
     beam_type_old::BeamType
     propagator_type::PropagatorType
-    rayleigh_factor::T
+    rayleigh_factor::G
     workspace::WS
 end
 
@@ -111,12 +113,14 @@ end
 
 function WaveFront(
     field::A,
-    wavelength_m::T,
-    sampling_m::T,
-    z_m::T,
-    beam_diameter_m::T,
+    wavelength_m::G,
+    sampling_m::G,
+    z_m::G,
+    beam_diameter_m::G,
     ws::WS,
-) where {T<:AbstractFloat,A<:AbstractMatrix{Complex{T}},WS<:ProperWorkspace{T}}
+) where {G<:AbstractFloat,T<:AbstractFloat,A<:AbstractMatrix{Complex{T}},WS<:ProperWorkspace{T}}
+    G === T || (T === Float32 && G === Float64) ||
+        throw(ArgumentError("geometry must match field precision or use Float64 with ComplexF32"))
     _check_device_output(field)
     return WaveFront(
         field,
@@ -127,7 +131,7 @@ end
 
 @inline _require_square_propagation_grid(wf::WaveFrontGeometry, ::Symbol) = wf.gridsize
 
-function WaveFront(field::A, wavelength_m::T, sampling_m::T, z_m::T, beam_diameter_m::T) where {T<:AbstractFloat,A<:AbstractMatrix{Complex{T}}}
+function WaveFront(field::A, wavelength_m::G, sampling_m::G, z_m::G, beam_diameter_m::G) where {G<:AbstractFloat,T<:AbstractFloat,A<:AbstractMatrix{Complex{T}}}
     return WaveFront(field, wavelength_m, sampling_m, z_m, beam_diameter_m, ProperWorkspace(A, T))
 end
 

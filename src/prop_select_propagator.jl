@@ -2,8 +2,8 @@ struct SelectPropagatorOptions{T<:AbstractFloat}
     dz::T
 end
 
-@inline SelectPropagatorOptions(wf::Union{WaveFront{T},WaveFrontGeometry{T}}, dz::Real) where {T<:AbstractFloat} =
-    SelectPropagatorOptions{T}(T(dz))
+@inline SelectPropagatorOptions(wf::OpticalSurfaceState, dz::Real) =
+    SelectPropagatorOptions(oftype(wf.wavelength_m, dz))
 
 """Select propagation regime based on Rayleigh-distance boundary."""
 function prop_select_propagator(wf::OpticalSurfaceState, opts::SelectPropagatorOptions)

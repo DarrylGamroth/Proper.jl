@@ -102,3 +102,65 @@ end
         @test prop_propagate(wf, short_distance) === wf
     end
 end
+
+@testset "Double precision geometry with single precision FFT storage" begin
+    n = 32
+    diameter, wavelength = 0.00987531, 6.328123e-7
+    field = ones(ComplexF32, n, n)
+    @test prop_begin!(field, diameter, wavelength).wavelength_m isa Float32
+    wf = prop_begin!(field, diameter, wavelength; geometry_type=Float64)
+    @test wf.field === field
+    @test_throws ArgumentError WaveFront(ones(ComplexF64, 2, 2), 1f-6, 1f-4, 0f0, 1f0)
+    reference = prop_begin(diameter, wavelength, n)
+    geometry = WaveFrontGeometry(diameter, wavelength, n)
+    for (operation, distance) in ((prop_propagate, 72.123456789), (prop_lens, 0.013123456),
+            (prop_propagate, 0.013123456), (prop_propagate, -0.005123456))
+        operation(geometry, distance)
+        operation(wf, distance)
+        operation(reference, distance)
+        _check_wavefront_geometry(geometry, wf)
+        @test eltype(wf.field) === ComplexF32
+        @test wf.field ≈ reference.field rtol=5e-6
+    end
+    mktemp() do path, io
+        close(io)
+        prop_savestate(wf, path)
+        prop_begin!(wf, diameter, wavelength)
+        _check_wavefront_geometry(WaveFrontGeometry(diameter, wavelength, n), wf)
+        prop_state(wf, path)
+        _check_wavefront_geometry(geometry, wf)
+        @test wf.field ≈ reference.field rtol=5e-6
+    end
+    prop_begin!(wf, diameter, wavelength, ones(Float32, n, n), zeros(Float32, n, n))
+    _check_wavefront_geometry(WaveFrontGeometry(diameter, wavelength, n), wf)
+end
+
+@testset "Geometry precision at an aperture edge and in the carrier" begin
+    pitch = 2.0^-10
+    diameter = 4pitch
+    wavelength = 6.328123e-7
+    wf = prop_begin!(ones(ComplexF32, 8, 8), diameter, wavelength; geometry_type=Float64)
+    reference = prop_begin(diameter, wavelength, 8)
+    # The center subcell one pixel from the axis is just outside the disk.
+    radius = pitch * (1 - 1e-9)
+    prop_circular_aperture(wf, radius)
+    prop_circular_aperture(reference, radius)
+    @test wf.field == ComplexF32.(reference.field)
+    # The squared-distance tolerance straddles the center subcell at x=1.
+    # Use the device kernel on CPU storage to cover the same edge decision.
+    for radius_px in (1 - 7.5e-11, 1 - 2.5e-11)
+        prop_begin!(reference, diameter, wavelength)
+        prop_circular_aperture(reference, radius_px * pitch)
+        opts = Proper.CircleOptions{Float64}(false, false)
+        geom = Proper.circle_geometry(Float64, wf, radius_px * pitch, 0, 0, opts)
+        for T in (Float32, Float64)
+            field = ones(Complex{T}, 8, 8)
+            Proper.ka_apply_centered_circle!(field, geom.threshold_hi2,
+                geom.threshold_lo2, geom.limit2; nsub=Proper.antialias_subsampling())
+            @test field ≈ reference.field rtol=2eps(T)
+        end
+    end
+    prop_begin!(wf, diameter, wavelength)
+    Proper._apply_carrier_phase!(wf, 1f0, Proper.TrackCarrierPhase())
+    @test wf.field[1] ≈ cispi(2 * rem(1.0, wavelength, RoundNearest) / wavelength) rtol=1e-6
+end

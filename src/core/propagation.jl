@@ -17,7 +17,7 @@ end
 @inline function _signed_fft_step!(
     ::FFTWStyle,
     wf::WaveFront{T,<:StridedMatrix{Complex{T}}},
-    d::T,
+    d::Real,
     n::Int,
     ctx::RunContext,
     ws::FFTWorkspace{T},
@@ -113,7 +113,7 @@ end
 Prepare the field arithmetic of `prop_ptp`, `prop_wts` or `prop_stw` at `wf`'s
 wavelength, sampling, precision and square grid. `kind` selects `:ptp`, `:wts`
 or `:stw`; STW assumes spherical input and resolves zero distance to the waist.
-Distance is converted to field precision.
+Distance is converted to the precision of the reference geometry.
 The wavefront is not changed. Cached phase factors use the ordinary backend
 arithmetic outside capture. A qualified direct spatial-phase path instead retains
 its coefficients and evaluates the same expression during execution. The context's FFT
@@ -126,8 +126,8 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
     workspace_float_type(ctx.workspace) === T && typeof(ctx.backend) === typeof(backend_style(typeof(wf.field))) ||
         throw(ArgumentError("prepared propagation context precision/backend differs from wavefront"))
     n = _require_square_propagation_grid(wf, :prepare_propagation)
-    d = T(dz)
-    kind === :stw && iszero(d) && (d = T(wf.z_w0_m - wf.z_m))
+    d = oftype(wf.z_m, dz)
+    kind === :stw && iszero(d) && (d = wf.z_w0_m - wf.z_m)
     isfinite(d) && isfinite(wf.sampling_m) && wf.sampling_m > 0 &&
         isfinite(wf.wavelength_m) && wf.wavelength_m > 0 ||
         throw(ArgumentError("prepared propagation requires finite geometry and positive sampling/wavelength"))
@@ -142,7 +142,9 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
         saved === nothing || copyto!(wf.field, saved)
     end
     empty = similar(field, 0, 0)
-    phase_style=Val(_direct_spatial_phase_enabled(field))
+    # Direct factors evaluate the phase at field precision during replay.
+    # Cache mixed-precision phases once, after evaluating them in geometry precision.
+    phase_style = Val(typeof(wf.sampling_m) === T && _direct_spatial_phase_enabled(field))
     before = after = _empty_spatial_phase(phase_style,field)
     transfer = empty
     scale = inv(T(n))
@@ -173,7 +175,7 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
 end
 
 function _prepare_frequency_phase!(::CPUBackend, phase::AbstractMatrix{Complex{T}}, k, dx, ctx, scale) where {T}
-    return _apply_fft_quadratic_phase_strided!(phase, T(k), T(dx), qphase_workspace(ctx), scale)
+    return _apply_fft_quadratic_phase_strided!(phase, k, dx, qphase_workspace(ctx), scale)
 end
 function _prepare_frequency_phase!(::BackendStyle, phase, k, dx, ctx, scale)
     return _apply_fft_quadratic_phase_ka!(phase, k, dx, qphase_workspace(ctx), scale)

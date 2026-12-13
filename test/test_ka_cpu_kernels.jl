@@ -257,3 +257,28 @@ end
     @test Proper.ka_pixellate!(pix, image, 2) === pix
     @test pix ≈ Proper._prop_pixellate_factor(image, 2)
 end
+
+@testset "Centered aperture on the subpixel grid" begin
+    for n in (15, 16), nsub in (1, 3, 11), invert in (true, false)
+        for radius in (1 - 1e-9, 1 + 1e-9, 3.1234567)
+            field = ones(ComplexF32, n, n)
+            hi, lo = (radius + 1)^2, radius <= 1 ? -1.0 : (radius - 1)^2
+            Proper.ka_apply_centered_circle!(field, hi, lo, radius^2; invert, nsub)
+            # Independent distances in pixel units, including the FFT wrap.
+            axis = [mod(i + n ÷ 2, n) - n ÷ 2 for i in 0:n-1]
+            offsets = (-(nsub ÷ 2):(nsub ÷ 2)) ./ nsub
+            expected = [count(hypot(x + dx, y + dy) <= radius
+                for dx in offsets, dy in offsets) / nsub^2 for y in axis, x in axis]
+            invert && (expected .= 1 .- expected)
+            @test field ≈ expected rtol=eps(Float32)
+        end
+    end
+    # Check the integer overflow bound without allocating a large field.
+    field = ones(ComplexF32, 8, 8)
+    @test Proper._circle_limit(field, 2.25, 11) === Int32(272)
+    # The stored Float64 value is just below 81/121, but its rounded
+    # product with 121 is exactly 81.
+    @test Proper._circle_limit(field, 81/121, 11) === Int32(80)
+    @test Proper._circle_limit(field, 2.25, 2) === 2.25
+    @test Proper._circle_limit(field, 2.25, 6555) === 2.25
+end

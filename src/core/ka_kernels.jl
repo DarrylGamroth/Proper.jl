@@ -300,6 +300,24 @@ end
     end
 end
 
+# A centered disk with odd subsampling has an integer subpixel lattice.
+# In these units the inclusion test is X² + Y² ≤ floor(r² nsub²).
+# Round only the squared limit, after evaluating it in geometry precision.
+@inline _circle_sample(x, i, nsub) = x + _ka_subsample_offset(i, nsub, one(x))
+@inline _circle_sample(x::Int32, i, nsub) =
+    x * Int32(nsub) + Int32(i - (nsub ÷ 2 + 1))
+
+@inline _circle_limit(field, limit2, nsub) = limit2
+@inline function _circle_limit(field::AbstractMatrix{ComplexF32}, limit2::Float64, nsub)
+    # Include the furthest offset on both axes. 2 * 32767² fits in Int32.
+    extent = max(size(field)...) ÷ 2 + 1
+    isodd(nsub) && 0 < nsub <= 32767 ÷ extent && isfinite(limit2) || return limit2
+    scale = Float64(nsub * nsub)
+    bound = floor(Int32, min(limit2 * scale, Float64(typemax(Int32))))
+    # A product immediately below an integer can round up to that integer.
+    return fma(limit2, scale, -Float64(bound)) < 0 ? bound - Int32(1) : bound
+end
+
 @kernel function _ka_apply_centered_circle_kernel!(
     field,
     threshold_hi2,
@@ -322,9 +340,10 @@ end
             outside_factor = xor(dark, invert) ? one(T) : zero(T)
             inside_factor = xor(dark, invert) ? zero(T) : one(T)
         end
-        x0 = T(_ka_shifted_index_0based(j - 1, nx))
-        y0 = T(_ka_shifted_index_0based(i - 1, ny))
-        r2 = x0 * x0 + y0 * y0
+        S = typeof(limit2)
+        x0 = S(_ka_shifted_index_0based(j - 1, nx))
+        y0 = S(_ka_shifted_index_0based(i - 1, ny))
+        r2 = T(x0 * x0 + y0 * y0)
 
         factor = outside_factor
         if r2 <= threshold_lo2
@@ -332,9 +351,9 @@ end
         elseif r2 <= threshold_hi2
             cnt = 0
             for oy_i in 1:nsub
-                ys = y0 + _ka_subsample_offset(oy_i, nsub, one(T))
+                ys = _circle_sample(y0, oy_i, nsub)
                 for ox_i in 1:nsub
-                    xs = x0 + _ka_subsample_offset(ox_i, nsub, one(T))
+                    xs = _circle_sample(x0, ox_i, nsub)
                     cnt += ((xs * xs + ys * ys) <= limit2)
                 end
             end
@@ -1028,7 +1047,7 @@ end
         field,
         threshold_hi2,
         threshold_lo2,
-        limit2,
+        _circle_limit(field, limit2, nsub),
         nsub,
         dark,
         invert,

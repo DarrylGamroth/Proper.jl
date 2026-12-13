@@ -1554,3 +1554,27 @@ identity transforms. See the [GPU dispatch review](GPU_DISPATCH_REVIEW.md).
 [WFIRST CUDA](WFIRST_PHASEB_CONFIG_MATRIX.md) fixes the wavelength, optics
 and DM commands at preparation. Its FFT-order multiplier acts after entrance
 normalization. CPU defaults and Python parity thresholds are unchanged.
+
+## D-0086 — Independent reference geometry precision
+
+2026-12-13. The field form of `prop_begin!` accepts `geometry_type=Float64`
+with a `ComplexF32` field. The default remains the field component type.
+Axial positions, reference surfaces, sampling and phase coefficients use
+the geometry type. FFT plans, arrays, phase tables and normalization use
+the field type. Reset preserves this choice. Host snapshots retain both
+types. Use the same build for saving and restoring serialized state.
+
+The regression in `test_wavefront_geometry.jl` follows a short focus after a
+long path, comparing every surface with scalar Float64 geometry and the
+complex field with a Float64 propagation.
+
+For a centered circular aperture with odd subsampling, scale both axes
+by the number of subcells per pixel. Subcell centers are then integers.
+The accelerated mixed-precision path compares their squared distance
+with the floor of the scaled Float64 radius squared. It uses the ordinary
+floating-point calculation if the coordinates could overflow Int32.
+Shifted circles keep the floating-point geometry.
+
+The CPU ellipse and device circle both apply the existing 1e-10 allowance
+to normalized squared distance. Previously the circle expanded the radius
+before squaring it, admitting an extra subcell at 1 − 7.5e-11 pixel radius.
