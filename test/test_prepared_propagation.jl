@@ -52,6 +52,75 @@ function check_cpu_phase_storage()
     end
 end
 
+function check_cpu_fft_replay(plans, dense, field, input)
+    out = similar(input)
+    empty = similar(input, 0, 0)
+    for (p, reference) in zip(plans, dense)
+        expected = Proper.propagate!(similar(input), reference, input)
+        fill!(field, ComplexF32(NaN, NaN))
+        fill!(out, ComplexF32(NaN, NaN))
+        Proper.propagate!(out, p, input)
+        @test reinterpret(UInt8, vec(out)) == reinterpret(UInt8, vec(expected))
+        @test (@allocated Proper.propagate!(out, p, input)) == 0
+    end
+
+    # A leading identity must also share the train's plan type and scratch.
+    expected = Proper.propagate!(similar(input), dense, input)
+    inputs = ((), (), (), ())
+    raw!() = Proper._propagate_inplace!(plans, inputs, (), empty)
+    copyto!(field, input)
+    @test raw!() === field
+    @test isequal(field, expected)
+    copyto!(field, input)
+    @test (@allocated raw!()) == 0
+    @test isequal(field, expected)
+end
+
+function check_cpu_prepared_fft()
+    @testset "Shared CPU FFT storage in prepared trains" begin
+        FFTW.set_num_threads(1) do
+            n = 512
+            input = randn(MersenneTwister(32), ComplexF32, n, n)
+            wf = WaveFront(copy(input), 1.57e-6, 4.11e-5, 0.01, 1.0)
+            ctx = RunContext(wf)
+            ws = Proper.fft_workspace(ctx)
+            field = Proper.ensure_fft_scratch!(ws, n, n)
+            wf.field = copyto!(field, input)
+            plans = (Proper.prepare_propagation(wf, 0.0, ctx),
+                Proper.prepare_propagation(wf, 0.009, ctx; kind=:wts),
+                Proper.prepare_propagation(wf, -0.011, ctx; kind=:stw),
+                Proper.prepare_propagation(wf, 0.013, ctx))
+            @test all(p -> p.field === field, plans)
+            @test wf.field == input
+            @test !ismissing(ws.padded)
+            if Sys.ARCH === :x86_64 && FFTW.fftw_provider == "fftw"
+                # FFTW wisdom may select different decompositions for these strides.
+                candidate = Proper._plan_padded_propagation_ffts(field, ws.forward_plan,
+                    ws.backward_plan)
+                @test isnothing(candidate) == isnothing(ws.padded)
+            end
+
+            if ws.padded isa Proper.PaddedPropagationFFTs
+                storage = ws.padded.storage
+                @test all(p -> p.forward.storage === p.backward.storage === storage, plans)
+                @test stride(storage, 1) == 1 && stride(storage, 2) > n
+                fill!(storage, ComplexF32(NaN, NaN))
+            end
+
+            # Use the original dense FFTW plans with exactly the same phase data.
+            dense = map(plans) do p
+                Proper.PreparedPropagation(p.before, p.transfer, p.after, field,
+                    ws.forward_plan, ws.backward_plan, p.direction, p.scale)
+            end
+            check_cpu_fft_replay(plans, dense, field, input)
+            @test wf.field === field === ws.scratch
+            if ws.padded isa Proper.PaddedPropagationFFTs
+                @test all(isnan, view(ws.padded.storage, (n + 1):size(ws.padded.storage, 1), :))
+            end
+        end
+    end
+end
+
 function check_prepared_propagation(array, synchronize; capture=nothing, replay=nothing)
     check_propagation_batch_kernels(array,synchronize;capture,replay)
     check_inplace_propagation(array,synchronize;capture,replay)
@@ -282,5 +351,6 @@ elseif "--amdgpu" in ARGS
         capture=operation->Proper.prepare_hip_graph(operation;warmup=1),replay=Proper.launch_hip_graph!)
 else
     check_cpu_phase_storage()
+    check_cpu_prepared_fft()
     check_prepared_propagation(Array,()->nothing)
 end

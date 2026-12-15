@@ -167,7 +167,12 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
         direction = Int8(0)
     end
     direction == 0 && (scale = one(T))
-    return PreparedPropagation(before, transfer, after, field, forward, backward, direction, scale)
+    # Bind both directions even for identities so every step in a shared train
+    # has the same concrete plan type. Device plans pass through unchanged.
+    padded = _padded_propagation_ffts!(ws, forward, backward)
+    return PreparedPropagation(before, transfer, after, field,
+        _propagation_plan(forward, padded), _propagation_plan(backward, padded),
+        direction, scale)
 end
 
 _prepare_phase_quadrant(::BackendStyle) = false
@@ -401,6 +406,21 @@ end
     end
 end
 
+# On the CPU a complete group can follow a contiguous run of the first
+# dimension. Keep the tiled layout for devices, views and partial columns.
+@inline _column_groups(field) = false
+@inline _column_groups(field::Matrix) = iszero(size(field, 1) % 256)
+
+@inline function _launch_propagation!(kernel, dest, args...)
+    backend = get_backend(dest)
+    if _column_groups(dest)
+        kernel(backend, (256, 1))(dest, args...; ndrange=size(dest))
+    else
+        kernel(backend, (16, 16))(dest, args...; ndrange=size(dest))
+    end
+    return nothing
+end
+
 """
     propagate!(out, prepared, input; centered=false, input_multiplier=nothing,
                output_multiplier=1)
@@ -420,20 +440,20 @@ function propagate!(out, p::PreparedPropagation{T}, input;
     centered::Bool=false, input_multiplier=nothing, output_multiplier=one(Complex{T})) where {T}
     _check_propagation_fields(out, input, p)
     _check_propagation_multiplier(input_multiplier, input, p.field)
-    backend = get_backend(p.field)
     n = size(p.field, 1)
-    _propagation_pack_kernel!(backend, (16,16))(p.field, input, input_multiplier,
-        p.before, centered ? fld(n,2) : 0; ndrange=size(input))
+    _launch_propagation!(_propagation_pack_kernel!, p.field, input, input_multiplier,
+        p.before, centered ? fld(n, 2) : 0)
     _propagation_fft!(p)
-    _propagation_unpack_kernel!(backend, (16,16))(out, p.field, p.after, p.scale,
-        Complex{T}(output_multiplier), centered ? cld(n,2) : 0; ndrange=size(out))
+    _launch_propagation!(_propagation_unpack_kernel!, out, p.field, p.after, p.scale,
+        Complex{T}(output_multiplier), centered ? cld(n, 2) : 0)
     return out
 end
 
 @inline _check_propagation_multiplier(::Nothing, input, scratch) = nothing
+@inline _check_propagation_multiplier(::Tuple{}, input, scratch) = nothing
 @inline function _check_propagation_multiplier(multipliers::Tuple, input, scratch)
-    foreach(multiplier -> _check_propagation_multiplier(multiplier,input,scratch),multipliers)
-    return nothing
+    _check_propagation_multiplier(first(multipliers), input, scratch)
+    return _check_propagation_multiplier(Base.tail(multipliers), input, scratch)
 end
 @inline function _check_propagation_multiplier(multiplier, input, scratch)
     Base.mightalias(multiplier,scratch) && throw(ArgumentError("prepared propagation multiplier aliases FFT scratch"))
@@ -510,11 +530,10 @@ function propagate!(out, transforms::Tuple{P,Vararg{P}}, input; centered::Bool=f
     all(p -> p.field===initial.field,transforms) ||
         throw(ArgumentError("adjacent propagation requires shared FFT scratch"))
     _check_propagation_fields(out,input,initial)
-    foreach(multiplier -> _check_propagation_multiplier(multiplier,input,initial.field),input_multipliers)
-    backend=get_backend(initial.field)
-    shift=centered ? fld(size(initial.field,1),2) : 0
-    _propagation_pack_kernel!(backend,(16,16))(initial.field,input,first(input_multipliers),
-        initial.before,shift;ndrange=size(input))
+    _check_propagation_multiplier(input_multipliers, input, initial.field)
+    shift = centered ? fld(size(initial.field, 1), 2) : 0
+    _launch_propagation!(_propagation_pack_kernel!, initial.field, input,
+        first(input_multipliers), initial.before, shift)
     _propagation_fft!(initial)
     _propagation_continue!(out,initial,Base.tail(transforms),Base.tail(input_multipliers),
         output_multipliers,shift,())
@@ -529,14 +548,11 @@ end
 @inline _launch_propagation_joins!(field, ::Tuple{}, shift) = nothing
 @inline function _launch_propagation_joins!(field, joins::Tuple{Tuple}, shift)
     after, scale, gain, input, before = first(joins)
-    _propagation_join_kernel!(get_backend(field),(16,16))(
-        field,after,scale,gain,input,before,shift;ndrange=size(field))
-    return nothing
+    return _launch_propagation!(_propagation_join_kernel!, field, after, scale,
+        gain, input, before, shift)
 end
 @inline function _launch_propagation_joins!(field, joins::Tuple, shift)
-    _propagation_fused_joins_kernel!(get_backend(field),(16,16))(
-        field,joins,shift;ndrange=size(field))
-    return nothing
+    return _launch_propagation!(_propagation_fused_joins_kernel!, field, joins, shift)
 end
 
 # Only identity transforms permit another join to use the current pass. Cap the
@@ -560,9 +576,8 @@ end
     field = previous.field
     _launch_propagation_joins!(field, pending, shift)
     output_shift = iszero(shift) ? 0 : size(field,1) - shift
-    _propagation_unpack_kernel!(get_backend(field),(16,16))(
-        out,field,previous.after,previous.scale,_propagation_gain(field, gains),output_shift;ndrange=size(out))
-    return nothing
+    return _launch_propagation!(_propagation_unpack_kernel!, out, field, previous.after,
+        previous.scale, _propagation_gain(field, gains), output_shift)
 end
 
 @inline function _propagation_continue!(terminal, previous, ::Tuple{}, ::Tuple{}, ::Nothing, shift, pending)
@@ -589,8 +604,7 @@ end
 @inline function _propagation_fft!(p)
     if p.direction == 2
         p.forward * p.field
-        _propagation_transfer_kernel!(get_backend(p.field),(16,16))(
-            p.field,p.transfer;ndrange=size(p.field))
+        _launch_propagation!(_propagation_transfer_kernel!, p.field, p.transfer)
         p.backward * p.field
     elseif p.direction == 1
         p.forward * p.field
@@ -608,11 +622,11 @@ function _propagate_inplace!(prepared::Tuple{P,Vararg{P}},inputs::Tuple,tail::Tu
     initial=first(prepared);field=initial.field
     isempty(empty) || throw(ArgumentError("prepared train terminal before factors must be empty"))
     all(p->p.field===field,prepared) || throw(ArgumentError("prepared train requires identical FFT storage"))
-    foreach(input->_check_propagation_multiplier(input,field,field),inputs)
+    _check_propagation_multiplier(inputs, field, field)
     _check_propagation_multiplier(tail,field,field)
     if !isempty(first(inputs)) || !isempty(initial.before)
-        _propagation_pack_kernel!(get_backend(field),(16,16))(
-            field,field,first(inputs),initial.before,0;ndrange=size(field))
+        _launch_propagation!(_propagation_pack_kernel!, field, field, first(inputs),
+            initial.before, 0)
     end
     _propagation_fft!(initial)
     _propagation_continue!((tail,empty),initial,Base.tail(prepared),Base.tail(inputs),nothing,0,())

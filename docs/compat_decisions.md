@@ -1447,14 +1447,23 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
   across PTP, WTS and STW, sides 257, 512 and 1024, and all three supported
   Float32/Float64 field and geometry combinations. With warm plans the
   1024² mixed-precision PTP preparation fell from 10,494,288 to 2,105,592
-  allocated bytes. Prepared execution still uses dense FFT scratch.
-  A [layout experiment](../bench/julia/core/prepared_fft_layout.jl) on a Ryzen
-  7 6800H with Julia 1.13.5 and FFTW.jl 1.10.0, one thread each, reduced
-  median 1024² ComplexF32 PTP time from 113.4 to 26.7 ms for a tilted
-  Gaussian by padding the column stride and copying back after each FFT.
-  All 16 cases matched the dense fields byte for byte with zero warmed
-  allocations. The alternative layout remains experimental because
-  in-place callers depend on the identity of the live field and scratch.
+  allocated bytes.
+- CPU FFT execution (2026-12-15) shares one padded buffer between ordinary
+  and prepared transforms in the same workspace. A single-threaded x86-64
+  FFTW estimate for square ComplexF32 grids of side 512, 1024, 3072 or
+  4096 qualifies only when the dense and padded plan decompositions match
+  in both directions. Each FFT copies back into the original dense field.
+  The buffer holds `(n + 24) * n` complex samples. Dense CPU destinations
+  with whole groups of 256 rows use contiguous column segments for
+  pointwise kernels. Other layouts keep the 16 × 16 workgroups.
+  The [CPU benchmark](../bench/julia/core/prepared_fft_layout.jl) compares
+  FFT layouts, native Julia loops and the ordinary CPU route. On a Ryzen 7
+  6800H with Julia 1.13.5, FFTW.jl 1.10.0 and one thread, alternating the
+  original and revised layouts reduced median Float32 PTP time from 25.62
+  to 4.31 ms at 512² and from 109.29 to 22.04 ms at 1024². All 13 field
+  digests matched the `cc156f3` baseline through 4096². The three-transform
+  raw train went from 128 to zero allocated bytes after eliminating the
+  closures used to validate empty multiplier tuples.
 - Transform continuation (2026-11-03): Extend adjacent prepared pairs to
   nonempty homogeneous tuples and ordered sampled input multipliers. Retain
   every transform's gain, scaling and multiplier order while keeping fields

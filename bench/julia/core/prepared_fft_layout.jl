@@ -1,49 +1,71 @@
 # Run with julia --startup-file=no -t1 --project=bench bench/julia/core/prepared_fft_layout.jl
-# Compare identical PTP arithmetic with different column strides. Only the
-# copy variant can use padded FFTs while leaving an in-place train's field dense.
+# All cases include ingress from input and egress to out. The view cases
+# isolate the effect of column stride with the same array type and workgroups.
 using FFTW, LinearAlgebra, Proper, Random, Statistics
 
-struct CopyingFFT{P}
-    dense::P
-    padded::Proper.PaddedPropagationFFTs
+# Benchmark the raw PTP arithmetic with the same compact phase and FFT plans
+# as prepared execution, replacing only the pointwise kernels with Julia loops.
+function prepared_loop_ptp!(out, p, input)
+    n = size(input, 1)
+    field = copyto!(p.field, input)
+    p.forward * field
+    for x in 1:n, y in 1:n
+        field[y, x] *= Proper._propagation_phase(p.transfer, y, x, n, n)
+    end
+    p.backward * field
+    out .= (field .* p.scale) .* one(eltype(out))
+    return out
 end
 
-Base.:*(plan::CopyingFFT, field::Matrix{ComplexF32}) =
-    Proper._propagation_fft!(field, plan.dense, plan.padded)
+function layouts(wf, ctx, distance)
+    p = Proper.prepare_propagation(wf, distance, ctx; kind=:ptp)
+    ws = Proper.fft_workspace(ctx)
+    padded = ws.padded
+    padded isa Proper.PaddedPropagationFFTs || return nothing
 
-function layouts(p)
-    # Probe the same padding and decomposition check as ordinary propagation,
-    # including sizes outside its production selection policy.
-    padded = Proper._plan_padded_propagation_ffts(p.field, p.forward, p.backward)
-    isnothing(padded) && return nothing
-    bind(field, forward, backward) = Proper.PreparedPropagation(p.before, p.transfer,
-        p.after, field, forward, backward, p.direction, p.scale)
-    # The unpadded view controls for changing the array type alone.
+    function bind(field, forward, backward)
+        plan = Proper.PreparedPropagation(p.before, p.transfer, p.after, field,
+            forward, backward, p.direction, p.scale)
+        return (out, input) -> Proper.propagate!(out, plan, input)
+    end
+    # prop_ptp computes two one-dimensional phase vectors on each call.
+    # The prepared cases instead reuse a two-dimensional quadrant.
+    wf.field = p.field
+    z = wf.z_m
+    function recompute_phase!(out, input)
+        wf.z_m = z
+        copyto!(wf.field, input)
+        Proper.prop_ptp(wf, distance, ctx)
+        return copyto!(out, wf.field)
+    end
     dense_view = view(similar(p.field), axes(p.field, 1), :)
     padded_view = view(padded.storage, axes(p.field, 1), :)
-    return (dense=p, dense_view=bind(dense_view, p.forward, p.backward),
+    return (dense=bind(p.field, ws.forward_plan, ws.backward_plan),
+        dense_view=bind(dense_view, ws.forward_plan, ws.backward_plan),
         padded_view=bind(padded_view, padded.forward, padded.backward),
-        padded_copy=bind(p.field, CopyingFFT(p.forward, padded), CopyingFFT(p.backward, padded)))
+        prepared_ka=(out, input) -> Proper.propagate!(out, p, input),
+        prepared_julia_loops=(out, input) -> prepared_loop_ptp!(out, p, input),
+        prop_ptp=recompute_phase!)
 end
 
-function verify!(out, p, input, reference)
+function verify!(out, run!, input, reference)
     fill!(out, ComplexF32(NaN, NaN))
-    bytes = @allocated Proper.propagate!(out, p, input)
+    bytes = @allocated run!(out, input)
     reinterpret(UInt8, vec(out)) == reinterpret(UInt8, vec(reference)) ||
-        error("FFT layout changed the complex field")
+        error("CPU propagation changed the complex field")
     return bytes
 end
 
-function elapsed_ms!(out, p, input)
-    return 1000 * (@elapsed Proper.propagate!(out, p, input))
+function elapsed_ms!(out, run!, input)
+    return 1000 * (@elapsed run!(out, input))
 end
 
 function compare!(out, cases, input, label)
-    reference = Proper.propagate!(similar(input), cases.dense, input)
-    times = zeros(length(cases), 16)
-    for p in cases
-        elapsed_ms!(out, p, input)
-        verify!(out, p, input, reference)
+    reference = cases.dense(similar(input), input)
+    times = zeros(length(cases), 18)
+    for run! in cases
+        elapsed_ms!(out, run!, input)
+        verify!(out, run!, input, reference)
     end
     GC.gc(true)
     for k in axes(times, 2), j in axes(times, 1)
@@ -63,9 +85,9 @@ function run_grid(n)
     input = ComplexF32[exp(-18 * (u^2 + v^2)) * cispi(3.1u - 2.7v + 0.4u * v)
         for u in x, v in x]
     wf = WaveFront(input, 1.57e-6, 4.11e-5, 0.01, 1.0)
-    cases = layouts(Proper.prepare_propagation(wf, 0.013, RunContext(wf); kind=:ptp))
+    cases = layouts(wf, RunContext(wf), 0.013)
     if isnothing(cases)
-        @warn "Skipping grid with different FFTW decompositions" n
+        @warn "Skipping grid without eligible padded FFTW plans" n
         return
     end
     out = similar(input)

@@ -123,8 +123,8 @@ const FFTWBwdPlan2D{T} = FFTW.cFFTWPlan{Complex{T},1,true,2,Tuple{Int,Int}}
 const MaybeFFTWFwdPlan2D{T} = Union{Nothing,FFTWFwdPlan2D{T}}
 const MaybeFFTWBwdPlan2D{T} = Union{Nothing,FFTWBwdPlan2D{T}}
 
-# Only ordinary CPU propagation uses this alternate FFT layout. Both plans
-# share one private buffer and the public wavefront keeps its dense layout.
+# Ordinary and prepared propagation share a private execution buffer.
+# The live wavefront and its dense FFT scratch keep their original identity.
 struct PaddedPropagationFFTs
     storage::Matrix{ComplexF32}
     forward::FFTWFwdPlan2D{Float32}
@@ -275,7 +275,7 @@ end
     # The dense plans retain the worker count selected while they are made.
     forward_plan, backward_plan, pending = FFTW.@exclusive begin
         eligible = T === Float32 && Sys.ARCH === :x86_64 && FFTW.fftw_provider == "fftw" &&
-            ny == nx && ny in (1024, 3072, 4096) && flags == FFTW.ESTIMATE && FFTW.get_num_threads() == 1
+            ny == nx && ny in (512, 1024, 3072, 4096) && flags == FFTW.ESTIMATE && FFTW.get_num_threads() == 1
         forward = FFTW.plan_fft!(planning_scratch; flags)
         backward = FFTW.plan_bfft!(planning_scratch; flags)
         (forward, backward, eligible ? missing : nothing)
@@ -292,7 +292,7 @@ end
     return _ensure_fft_plans!(fft_plan_exec_style(typeof(ws.scratch)), ws, ny, nx, planning)
 end
 
-# On these dense ComplexF32 grids the column stride is a multiple of 8192
+# On these dense ComplexF32 grids the column stride is a multiple of 4096
 # bytes. On x86 this stride can dominate single-threaded FFTW execution.
 # Three extra cache lines separate adjacent columns in the execution buffer.
 function _plan_padded_propagation_ffts(field::Matrix{ComplexF32}, forward, backward)
@@ -324,17 +324,30 @@ function _padded_propagation_ffts!(ws::FFTWorkspace{Float32,<:Any,Matrix{Complex
     return ws.padded::Union{Nothing,PaddedPropagationFFTs}
 end
 
-@inline _propagation_fft!(field, plan, ::Nothing) = LinearAlgebra.mul!(field, plan, field)
-@inline _padded_plan(p::PaddedPropagationFFTs, ::FFTWFwdPlan2D) = p.forward
-@inline _padded_plan(p::PaddedPropagationFFTs, ::FFTWBwdPlan2D) = p.backward
+# Bind one direction to the shared buffer at preparation, outside the frame loop.
+struct PaddedFFTPlan{P}
+    storage::Matrix{ComplexF32}
+    plan::P
+end
 
-function _propagation_fft!(field, plan, p::PaddedPropagationFFTs)
+@inline _propagation_plan(plan, ::Nothing) = plan
+@inline _propagation_plan(::FFTWFwdPlan2D, p::PaddedPropagationFFTs) =
+    PaddedFFTPlan(p.storage, p.forward)
+@inline _propagation_plan(::FFTWBwdPlan2D, p::PaddedPropagationFFTs) =
+    PaddedFFTPlan(p.storage, p.backward)
+
+# Like FFTW's in-place plans, multiplication overwrites and returns the input.
+function Base.:*(p::PaddedFFTPlan, field::Matrix{ComplexF32})
     scratch = view(p.storage, 1:size(field, 1), :)
     copyto!(scratch, field)
-    LinearAlgebra.mul!(scratch, _padded_plan(p, plan), scratch)
+    LinearAlgebra.mul!(scratch, p.plan, scratch)
     copyto!(field, scratch)
     return field
 end
+
+@inline _propagation_fft!(field, plan, ::Nothing) = LinearAlgebra.mul!(field, plan, field)
+@inline _propagation_fft!(field, plan, p::PaddedPropagationFFTs) =
+    _propagation_plan(plan, p) * field
 
 @inline function _ensure_fft_plans!(
     ::FFTPlanUnavailableStyle,
