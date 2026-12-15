@@ -43,18 +43,23 @@ end
         _spatial_phase_coefficient(wf, curvature))
 end
 
+# The prepared field may hold only the leading quadrant. Generate the axes
+# on the full grid so both the frequency pitch and the wrap point are unchanged.
+@inline function _apply_quadratic_phase_strided!(field, k, spacing_y, spacing_x,
+    ws, scale, grid=size(field))
+    ny, nx = grid
+    xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
+    _fill_fft_order_axis_phase!(xphase, nx, spacing_x, k)
+    _fill_fft_order_axis_phase!(yphase, ny, spacing_y, k)
+    return _apply_separable_phase!(field, xphase, yphase, scale)
+end
+
 @inline function _prop_qphase_strided!(wf::WaveFront, c::Real, ws::QPhaseWorkspace, scale::Real=1)
     T = float(real(eltype(wf.field)))
     c == 0 && return isone(scale) ? wf : (rmul!(wf.field, T(scale)); wf)
-    ny, nx = size(wf.field)
     dx = wf.sampling_m
-    k = _spatial_phase_coefficient(wf, c)
-    xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
-
-    _fill_fft_order_axis_phase!(xphase, nx, dx, k)
-    _fill_fft_order_axis_phase!(yphase, ny, dx, k)
-    _apply_separable_phase!(wf.field, xphase, yphase, T(scale))
-
+    _apply_quadratic_phase_strided!(wf.field, _spatial_phase_coefficient(wf, c),
+        dx, dx, ws, T(scale))
     return wf
 end
 
@@ -64,16 +69,11 @@ end
     dx::Real,
     ws::QPhaseWorkspace{T},
     scale::T=one(T),
+    grid=size(field),
 ) where {T<:AbstractFloat}
-    ny, nx = size(field)
-    inv_dy = inv(ny * dx)
-    inv_dx = inv(nx * dx)
-    xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
-    k = oftype(dx, kphase)
-    _fill_fft_order_axis_phase!(xphase, nx, inv_dx, k)
-    _fill_fft_order_axis_phase!(yphase, ny, inv_dy, k)
-    _apply_separable_phase!(field, xphase, yphase, scale)
-    return field
+    ny, nx = grid
+    return _apply_quadratic_phase_strided!(field, oftype(dx, kphase),
+        inv(ny * dx), inv(nx * dx), ws, scale, grid)
 end
 
 @inline _separable_frequency_phase(field, dx) =

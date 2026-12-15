@@ -6,6 +6,7 @@ general infrastructure suitable for `bench/common/`.
 
 Benchmark entry points currently include:
 
+- [Prepared CPU FFT layout](../julia/core/prepared_fft_layout.jl)
 - `bench/julia/steady_state/dm_projection.jl`
 - `bench/julia/steady_state/zernike_synthesis.jl`
 - `bench/julia/steady_state/zernike_fit.jl`

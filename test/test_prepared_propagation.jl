@@ -35,6 +35,23 @@ function check_phase_factors(p,wf,d,ctx,kind,synchronize)
     return nothing
 end
 
+function check_cpu_phase_storage()
+    @testset "CPU preparation allocates only the retained phase quadrant" begin
+        n = 256
+        for (T, G) in ((Float32, Float32), (Float32, Float64), (Float64, Float64))
+            wf = WaveFront(ones(Complex{T}, n, n), G(1.57e-6), G(4.11e-5), G(0.01), one(G))
+            ctx = RunContext(wf)
+            for kind in (:ptp, :wts, :stw)
+                # Warm the FFT plans and axis workspace. A full intermediate
+                # phase would exceed this budget before the quadrant is copied.
+                Proper.prepare_propagation(wf, -0.013, ctx; kind)
+                bytes = @allocated Proper.prepare_propagation(wf, -0.013, ctx; kind)
+                @test bytes < sizeof(wf.field)
+            end
+        end
+    end
+end
+
 function check_prepared_propagation(array, synchronize; capture=nothing, replay=nothing)
     check_propagation_batch_kernels(array,synchronize;capture,replay)
     check_inplace_propagation(array,synchronize;capture,replay)
@@ -264,5 +281,6 @@ elseif "--amdgpu" in ARGS
     check_prepared_propagation(ROCArray,AMDGPU.synchronize;
         capture=operation->Proper.prepare_hip_graph(operation;warmup=1),replay=Proper.launch_hip_graph!)
 else
+    check_cpu_phase_storage()
     check_prepared_propagation(Array,()->nothing)
 end

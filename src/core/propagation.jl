@@ -173,13 +173,22 @@ end
 _prepare_phase_quadrant(::BackendStyle) = false
 _prepare_phase_quadrant(::AMDGPUBackend) = true
 
-# Form only the stored quadrant when the ordinary device path uses two
-# axes. Preserve its grid, axis rounding and multiplication by complex one.
-function _separable_phase_quadrant(field, k, spacing, ctx, scale)
+# Start at complex one, as in the full-plane reference. Only the stored
+# quadrant is multiplied, but both axes retain the original grid length.
+function _unit_phase_quadrant(field)
     m = fld(size(field, 1), 2) + 1
-    phase = fill!(similar(field, m, m), one(eltype(field)))
+    return fill!(similar(field, m, m), one(eltype(field)))
+end
+
+function _separable_phase_quadrant(field, k, spacing, ctx, scale)
+    phase = _unit_phase_quadrant(field)
     return _apply_separable_quadratic_phase_ka!(phase, k, spacing, spacing,
         qphase_workspace(ctx), scale, nothing, size(field))
+end
+
+function _frequency_phase(field::StridedMatrix, k, dx, ctx, scale)
+    return _apply_fft_quadratic_phase_strided!(_unit_phase_quadrant(field), k, dx,
+        qphase_workspace(ctx), scale, size(field))
 end
 
 function _frequency_phase(field, k, dx, ctx, scale)
@@ -211,6 +220,15 @@ _direct_spatial_phase_enabled(::AbstractArray) = false
 _empty_spatial_phase(::Val{false},field) = similar(field,0,0)
 _empty_spatial_phase(::Val{true},::AbstractMatrix{Complex{T}}) where {T} =
     DirectPhaseFactors(zero(T),one(T),false)
+
+function _prepare_spatial_phase(::Val{false}, field::StridedMatrix{Complex{T}},
+    wf, d, ctx, dx) where {T}
+    phase = _unit_phase_quadrant(field)
+    iszero(d) && return phase
+    return _apply_quadratic_phase_strided!(phase, _spatial_phase_coefficient(wf, d),
+        dx, dx, qphase_workspace(ctx), one(T), size(field))
+end
+
 function _prepare_spatial_phase(::Val{false},field,wf,d,ctx,dx)
     if _prepare_phase_quadrant(ctx.backend) && !iszero(d) && _separable_spatial_phase(field, dx)
         k = _spatial_phase_coefficient(wf, d)

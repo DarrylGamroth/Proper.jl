@@ -1439,6 +1439,22 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
   prepared factor. At 4096² with ComplexF32 fields the saving was 128 MiB
   for each of PTP, WTS and STW on the Radeon 680M with AMDGPU 2.13.1.
   Direct, nonseparable phases keep the full-grid preparation path.
+- CPU preparation (2026-12-15) also builds only the retained quadrant.
+  The strided loop uses the full FFT length for both axes, including the
+  Nyquist coordinate. Ordinary and prepared propagation share the same
+  coefficient conversion, scaling and complex multiplication order.
+  Compared with `9f6fa15`, all 27 phase tables matched byte for byte
+  across PTP, WTS and STW, sides 257, 512 and 1024, and all three supported
+  Float32/Float64 field and geometry combinations. With warm plans the
+  1024² mixed-precision PTP preparation fell from 10,494,288 to 2,105,592
+  allocated bytes. Prepared execution still uses dense FFT scratch.
+  A [layout experiment](../bench/julia/core/prepared_fft_layout.jl) on a Ryzen
+  7 6800H with Julia 1.13.5 and FFTW.jl 1.10.0, one thread each, reduced
+  median 1024² ComplexF32 PTP time from 113.4 to 26.7 ms for a tilted
+  Gaussian by padding the column stride and copying back after each FFT.
+  All 16 cases matched the dense fields byte for byte with zero warmed
+  allocations. The alternative layout remains experimental because
+  in-place callers depend on the identity of the live field and scratch.
 - Transform continuation (2026-11-03): Extend adjacent prepared pairs to
   nonempty homogeneous tuples and ordered sampled input multipliers. Retain
   every transform's gain, scaling and multiplier order while keeping fields
