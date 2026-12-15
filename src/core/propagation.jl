@@ -191,7 +191,10 @@ function _separable_phase_quadrant(field, k, spacing, ctx, scale)
         qphase_workspace(ctx), scale, nothing, size(field))
 end
 
-function _frequency_phase(field::StridedMatrix, k, dx, ctx, scale)
+# Strided storage alone does not permit host indexing. Device matrices can
+# also be strided, so both loop specializations require a CPU context.
+function _frequency_phase(field::StridedMatrix, k, dx, ctx::RunContext{<:Any,CPUBackend},
+    scale)
     return _apply_fft_quadratic_phase_strided!(_unit_phase_quadrant(field), k, dx,
         qphase_workspace(ctx), scale, size(field))
 end
@@ -227,7 +230,7 @@ _empty_spatial_phase(::Val{true},::AbstractMatrix{Complex{T}}) where {T} =
     DirectPhaseFactors(zero(T),one(T),false)
 
 function _prepare_spatial_phase(::Val{false}, field::StridedMatrix{Complex{T}},
-    wf, d, ctx, dx) where {T}
+    wf, d, ctx::RunContext{<:Any,CPUBackend}, dx) where {T}
     phase = _unit_phase_quadrant(field)
     iszero(d) && return phase
     return _apply_quadratic_phase_strided!(phase, _spatial_phase_coefficient(wf, d),
