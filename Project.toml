@@ -22,7 +22,7 @@ ProperAMDGPUExt = "AMDGPU"
 ProperCUDAExt = "CUDA"
 
 [compat]
-AMDGPU = "2.7"
+AMDGPU = "2.13.1"
 AcceleratedKernels = "0.4.3, 0.5.11"
 CUDA = "6"
 FFTW = "1.10"

@@ -76,6 +76,11 @@ end
     return field
 end
 
+@inline _separable_frequency_phase(field, dx) =
+    typeof(dx) !== real(eltype(field)) || ka_separable_phase_enabled(typeof(field), size(field)...)
+@inline _separable_spatial_phase(field, dx) =
+    typeof(dx) !== real(eltype(field)) || ka_separable_qphase_enabled(typeof(field), size(field)...)
+
 @inline function _apply_separable_quadratic_phase_ka!(
     field::AbstractMatrix{Complex{T}},
     k::Real,
@@ -84,10 +89,16 @@ end
     ws::QPhaseWorkspace{T},
     scale::T=one(T),
     prescale=nothing,
+    grid=size(field),
 ) where {T<:AbstractFloat}
-    ny, nx = size(field)
+    ny, nx = grid
     xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
     ka_fill_fft_order_axis_phases!(xphase, yphase, k, spacing_y, spacing_x)
+    # A prepared quadrant uses the original grid's signed FFT coordinates.
+    if size(field) != grid
+        xphase = view(xphase, axes(field, 2))
+        yphase = view(yphase, axes(field, 1))
+    end
     ka_apply_separable_phase!(field, xphase, yphase, scale, prescale)
     return field
 end
@@ -102,7 +113,7 @@ end
     ny, nx = size(field)
     # Evaluate high-precision phases on two axes and round each phasor once
     # into the workspace. The full-grid multiplication stays at field precision.
-    if typeof(dx) !== T || ka_separable_phase_enabled(typeof(field), ny, nx)
+    if _separable_frequency_phase(field, dx)
         inv_dy = inv(ny * dx)
         inv_dx = inv(nx * dx)
         return _apply_separable_quadratic_phase_ka!(field, kphase, inv_dy, inv_dx, ws, scale)
@@ -124,11 +135,10 @@ end
         prescale === nothing || ka_scale_field!(wf.field, prescale)
         return wf
     end
-    T = float(real(eltype(wf.field)))
-    k = pi / (wf.wavelength_m * float(c))
+    T = real(eltype(wf.field))
+    k = _spatial_phase_coefficient(wf, c)
     dx = wf.sampling_m
-    ny, nx = size(wf.field)
-    if typeof(dx) !== T || ka_separable_qphase_enabled(typeof(wf.field), ny, nx)
+    if _separable_spatial_phase(wf.field, dx)
         _apply_separable_quadratic_phase_ka!(wf.field, k, dx, dx, qphase_workspace(ctx), one(T), prescale)
     else
         ka_apply_qphase!(wf.field, k, dx, prescale)

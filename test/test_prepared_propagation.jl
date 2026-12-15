@@ -99,6 +99,18 @@ function check_prepared_propagation(array, synchronize; capture=nothing, replay=
             @test_throws DimensionMismatch Proper.propagate!(similar(input,n-1,n),p,input)
             @test_throws DimensionMismatch Proper.propagate!(out,p,input;input_multiplier=similar(edge,n-1,n))
         end
+        @testset "Mixed-precision phases retain the full FFT grid" begin
+            # The folded side is 129 for both sizes. Treating it as the FFT
+            # length changes the pitch and wraps high frequencies too early.
+            for n in (256, 257)
+                wf = WaveFront(array(ones(ComplexF32, n, n)), 1.57e-6, 4.11e-5, 0.01, 1.0)
+                ctx = RunContext(wf)
+                for kind in (:ptp, :wts, :stw), distance in (-0.013, 0.013)
+                    p = Proper.prepare_propagation(wf, distance, ctx; kind)
+                    check_phase_factors(p, wf, distance, ctx, kind, synchronize)
+                end
+            end
+        end
         @testset "Writable output storage" begin
             n=8
             input=array(randn(MersenneTwister(57),ComplexF32,n,n))

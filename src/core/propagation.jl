@@ -152,10 +152,8 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
     if kind === :ptp
         direction = abs(d) < 1e-12 ? Int8(0) : Int8(2)
         if direction != 0
-            transfer = similar(field)
-            fill!(transfer, one(Complex{T}))
-            kphase = -pi * wf.wavelength_m * float(d)
-            _prepare_frequency_phase!(backend_style(typeof(transfer)), transfer, kphase, wf.sampling_m, ctx, scale)
+            kphase = _ptp_phase_coefficient(wf, d)
+            transfer = _frequency_phase(field, kphase, wf.sampling_m, ctx, scale)
         end
     elseif !(kind === :wts && iszero(d))
         dx = kind === :stw ? wf.wavelength_m * abs(d) / (n * wf.sampling_m) : wf.sampling_m
@@ -169,9 +167,28 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
         direction = Int8(0)
     end
     direction == 0 && (scale = one(T))
-    return PreparedPropagation(_compact_propagation_phase(before),
-        _compact_propagation_phase(transfer), _compact_propagation_phase(after),
-        field, forward, backward, direction, scale)
+    return PreparedPropagation(before, transfer, after, field, forward, backward, direction, scale)
+end
+
+_prepare_phase_quadrant(::BackendStyle) = false
+_prepare_phase_quadrant(::AMDGPUBackend) = true
+
+# Form only the stored quadrant when the ordinary device path uses two
+# axes. Preserve its grid, axis rounding and multiplication by complex one.
+function _separable_phase_quadrant(field, k, spacing, ctx, scale)
+    m = fld(size(field, 1), 2) + 1
+    phase = fill!(similar(field, m, m), one(eltype(field)))
+    return _apply_separable_quadratic_phase_ka!(phase, k, spacing, spacing,
+        qphase_workspace(ctx), scale, nothing, size(field))
+end
+
+function _frequency_phase(field, k, dx, ctx, scale)
+    if _prepare_phase_quadrant(ctx.backend) && _separable_frequency_phase(field, dx)
+        return _separable_phase_quadrant(field, k, inv(size(field, 1) * dx), ctx, scale)
+    end
+    phase = fill!(similar(field), one(eltype(field)))
+    _prepare_frequency_phase!(ctx.backend, phase, k, dx, ctx, scale)
+    return _compact_propagation_phase(phase)
 end
 
 function _prepare_frequency_phase!(::CPUBackend, phase::AbstractMatrix{Complex{T}}, k, dx, ctx, scale) where {T}
@@ -195,11 +212,15 @@ _empty_spatial_phase(::Val{false},field) = similar(field,0,0)
 _empty_spatial_phase(::Val{true},::AbstractMatrix{Complex{T}}) where {T} =
     DirectPhaseFactors(zero(T),one(T),false)
 function _prepare_spatial_phase(::Val{false},field,wf,d,ctx,dx)
+    if _prepare_phase_quadrant(ctx.backend) && !iszero(d) && _separable_spatial_phase(field, dx)
+        k = _spatial_phase_coefficient(wf, d)
+        return _separable_phase_quadrant(field, k, dx, ctx, one(real(eltype(field))))
+    end
     phase=similar(field)
     fill!(phase,one(eltype(field)))
     phase_wf=WaveFront(phase,wf.wavelength_m,dx,zero(dx),wf.beam_diameter_m)
     prop_qphase(phase_wf,d,ctx)
-    return phase
+    return _compact_propagation_phase(phase)
 end
 function _prepare_spatial_phase(::Val{true},::AbstractMatrix{Complex{T}},wf,d,ctx,dx) where {T}
     k=iszero(d) ? zero(T) : T(pi/(wf.wavelength_m*d))
@@ -210,7 +231,6 @@ end
     yy=T(_ka_shifted_index_0based(y-1,ny))*phase.dx
     return one(Complex{T})*cis(phase.k*(xx*xx+yy*yy))
 end
-_compact_propagation_phase(phase::DirectPhaseFactors) = phase
 _propagation_phase_storage(::DirectPhaseFactors) = nothing
 
 # Quadratic phase is even in each raw FFT coordinate separately. Retain the

@@ -1432,6 +1432,13 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
   This preparation-time policy changes neither model parameters nor precision.
   Computing every factor regressed captured fitted propagation, so it is not
   selected. The application investigation records the matched measurements.
+- AMDGPU preparation (2026-12-15) forms separable cached phases directly in
+  the retained quadrant. Both axes still use the original FFT length and
+  geometry precision. The existing scale and multiplication order apply
+  before the factor is stored. This removes one temporary full plane per
+  prepared factor. At 4096² with ComplexF32 fields the saving was 128 MiB
+  for each of PTP, WTS and STW on the Radeon 680M with AMDGPU 2.13.1.
+  Direct, nonseparable phases keep the full-grid preparation path.
 - Transform continuation (2026-11-03): Extend adjacent prepared pairs to
   nonempty homogeneous tuples and ordered sampled input multipliers. Retain
   every transform's gain, scaling and multiplier order while keeping fields
