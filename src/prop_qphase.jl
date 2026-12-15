@@ -16,7 +16,7 @@ end
 end
 
 @inline function _fill_fft_order_axis_phase!(phase::AbstractVector{Complex{T}}, n::Int, spacing::Real, k::Real) where {T<:AbstractFloat}
-    @inbounds for p in 1:n
+    @inbounds for p in eachindex(phase)
         x0 = _shifted_index_0based(p - 1, n) * spacing
         phase[p] = cis(k * x0 * x0)
     end

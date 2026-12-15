@@ -4,6 +4,7 @@ version = "0.4.6"
 authors = ["Darryl Gamroth <dgamroth@rubus.ca>"]
 
 [deps]
+Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 AcceleratedKernels = "6a4ca0a5-0e36-4168-a932-d9be78d558f1"
 FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
 FITSIO = "525bcba6-941b-5504-bd06-fd0dc1a4d2eb"
@@ -22,6 +23,7 @@ ProperAMDGPUExt = "AMDGPU"
 ProperCUDAExt = "CUDA"
 
 [compat]
+Adapt = "4"
 AMDGPU = "2.13.1"
 AcceleratedKernels = "0.4.3, 0.5.11"
 CUDA = "6"

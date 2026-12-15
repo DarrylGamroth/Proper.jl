@@ -459,15 +459,17 @@ end
     spacing_x,
     ny::Int,
     nx::Int,
+    scale,
 )
     p = @index(Global, Linear)
 
-    if p <= nx
+    if p <= length(xphase)
         T = typeof(spacing_x)
         x = T(_ka_shifted_index_0based(p - 1, nx)) * spacing_x
-        @inbounds xphase[p] = cis(k * x * x)
+        value = eltype(xphase)(cis(k * x * x))
+        @inbounds xphase[p] = _prescale(value, scale)
     end
-    if p <= ny
+    if p <= length(yphase)
         T = typeof(spacing_y)
         y = T(_ka_shifted_index_0based(p - 1, ny)) * spacing_y
         @inbounds yphase[p] = cis(k * y * y)
@@ -1116,9 +1118,10 @@ end
     k,
     spacing_y,
     spacing_x,
+    grid=(length(yphase), length(xphase)),
+    scale=nothing,
 )
-    ny = length(yphase)
-    nx = length(xphase)
+    ny, nx = grid
     backend = AK.get_backend(xphase)
     _ka_fill_fft_order_axis_phases_kernel!(backend, 256)(
         xphase,
@@ -1127,8 +1130,9 @@ end
         spacing_y,
         spacing_x,
         ny,
-        nx;
-        ndrange=max(ny, nx),
+        nx,
+        scale;
+        ndrange=max(length(yphase), length(xphase)),
     )
     return xphase, yphase
 end

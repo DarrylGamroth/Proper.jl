@@ -108,7 +108,7 @@ end
     throw(ArgumentError("prepared field propagation requires EnvelopeOnly"))
 
 """
-    prepare_propagation(wf, dz, ctx; kind=:ptp)
+    prepare_propagation(wf, dz, ctx; kind=:ptp, phase_storage=:quadrant)
 
 Prepare the field arithmetic of `prop_ptp`, `prop_wts` or `prop_stw` at `wf`'s
 wavelength, sampling, precision and square grid. `kind` selects `:ptp`, `:wts`
@@ -119,8 +119,14 @@ arithmetic outside capture. A qualified direct spatial-phase path instead retain
 its coefficients and evaluates the same expression during execution. The context's FFT
 scratch/plans are shared: callers must serialize all users of that storage.
 Use a new preparation when geometry or backend changes.
+With `phase_storage=:axes`, separable phases retain two independent folded
+axes. Other phases use their usual backend representation. The default
+`:quadrant` keeps the existing compact lookup and direct-phase policies.
 """
-function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::Symbol=:ptp) where {T}
+function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext;
+        kind::Symbol=:ptp, phase_storage::Symbol=:quadrant) where {T}
+    phase_storage in (:axes, :quadrant) ||
+        throw(ArgumentError("unknown phase storage: $phase_storage"))
     kind in (:ptp, :wts, :stw) || throw(ArgumentError("unknown propagation kind: $kind"))
     _require_envelope_propagation(carrier_phase_style(ctx))
     workspace_float_type(ctx.workspace) === T && typeof(ctx.backend) === typeof(backend_style(typeof(wf.field))) ||
@@ -141,11 +147,11 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
     finally
         saved === nothing || copyto!(wf.field, saved)
     end
-    empty = similar(field, 0, 0)
-    # Direct factors evaluate the phase at field precision during replay.
-    # Cache mixed-precision phases once, after evaluating them in geometry precision.
+    use_axes = phase_storage === :axes && _separable_phase(ctx.backend, field, wf.sampling_m, kind)
+    empty = use_axes ? PhaseAxes(similar(field, 0), similar(field, 0)) : similar(field, 0, 0)
+    # Direct factors are for backend-qualified spatial phases at field precision.
     phase_style = Val(typeof(wf.sampling_m) === T && _direct_spatial_phase_enabled(field))
-    before = after = _empty_spatial_phase(phase_style,field)
+    before = after = use_axes ? empty : _empty_spatial_phase(phase_style, field)
     transfer = empty
     scale = inv(T(n))
     direction = Int8(d >= 0 ? 1 : -1)
@@ -153,11 +159,18 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
         direction = abs(d) < 1e-12 ? Int8(0) : Int8(2)
         if direction != 0
             kphase = _ptp_phase_coefficient(wf, d)
-            transfer = _frequency_phase(field, kphase, wf.sampling_m, ctx, scale)
+            transfer = use_axes ?
+                _phase_axes(ctx.backend, field, kphase, inv(n * wf.sampling_m), scale) :
+                _frequency_phase(field, kphase, wf.sampling_m, ctx, scale)
         end
     elseif !(kind === :wts && iszero(d))
         dx = kind === :stw ? wf.wavelength_m * abs(d) / (n * wf.sampling_m) : wf.sampling_m
-        phase = _prepare_spatial_phase(phase_style,field,wf,d,ctx,dx)
+        phase = if use_axes
+            k = iszero(d) ? zero(dx) : _spatial_phase_coefficient(wf, d)
+            _phase_axes(ctx.backend, field, k, dx, one(T))
+        else
+            _prepare_spatial_phase(phase_style, field, wf, d, ctx, dx)
+        end
         if kind === :wts
             before = phase
         else
@@ -173,6 +186,46 @@ function prepare_propagation(wf::WaveFront{T}, dz::Real, ctx::RunContext; kind::
     return PreparedPropagation(before, transfer, after, field,
         _propagation_plan(forward, padded), _propagation_plan(backward, padded),
         direction, scale)
+end
+
+# The stored axes own their samples. The FFT wrap point still belongs to the
+# full grid. Round each phasor to field precision before scaling the x axis.
+struct PhaseAxes{T,V<:AbstractVector{T}} <: AbstractMatrix{T}
+    x::V
+    y::V
+end
+Adapt.@adapt_structure PhaseAxes
+Base.size(p::PhaseAxes) = (length(p.y), length(p.x))
+Base.sizeof(p::PhaseAxes) = sizeof(p.x) + sizeof(p.y)
+# The eager path starts with a unit complex field. The leading multiply
+# also determines the sign of a zero imaginary component at the origin.
+Base.@propagate_inbounds Base.getindex(p::PhaseAxes{T}, i::Int, j::Int) where {T} =
+    one(T) * (p.x[j] * p.y[i])
+
+_separable_phase(::CPUBackend, field, dx, kind) = true
+_separable_phase(::BackendStyle, field, dx, kind) = kind === :ptp ?
+    _separable_frequency_phase(field, dx) : _separable_spatial_phase(field, dx)
+
+function _phase_axes(backend, field, k, spacing, scale)
+    n = size(field, 1)
+    m = fld(n, 2) + 1
+    x, y = similar(field, m), similar(field, m)
+    _fill_phase_axes!(backend, x, y, n, spacing, k, scale)
+    return PhaseAxes(x, y)
+end
+
+function _fill_phase_axes!(::CPUBackend, x, y, n, spacing, k, scale)
+    # Match the CPU FFT phase loop. In particular, -pi promotes the PTP
+    # coefficient even when the wavefront geometry is Float32.
+    _fill_fft_order_axis_phase!(x, n, spacing, oftype(spacing, k))
+    copyto!(y, x)
+    rmul!(x, scale)
+    return nothing
+end
+
+function _fill_phase_axes!(::BackendStyle, x, y, n, spacing, k, scale)
+    ka_fill_fft_order_axis_phases!(x, y, k, spacing, spacing, (n, n), scale)
+    return nothing
 end
 
 _prepare_phase_quadrant(::BackendStyle) = false

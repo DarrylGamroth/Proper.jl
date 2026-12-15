@@ -1,5 +1,6 @@
 module Proper
 
+import Adapt
 using LinearAlgebra
 using FFTW
 using Statistics

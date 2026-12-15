@@ -47,6 +47,10 @@ function check_cpu_phase_storage()
                 Proper.prepare_propagation(wf, -0.013, ctx; kind)
                 bytes = @allocated Proper.prepare_propagation(wf, -0.013, ctx; kind)
                 @test bytes < sizeof(wf.field)
+                Proper.prepare_propagation(wf, -0.013, ctx; kind, phase_storage=:axes)
+                axis_bytes = @allocated Proper.prepare_propagation(wf, -0.013, ctx;
+                    kind, phase_storage=:axes)
+                @test axis_bytes < sizeof(wf.field) ÷ 8
             end
         end
     end
@@ -121,7 +125,28 @@ function check_cpu_prepared_fft()
     end
 end
 
+function check_phase_axes(array, synchronize)
+    @testset "Independent folded phase axes $array" begin
+        precisions = array === Array ?
+            ((Float32, Float32), (Float32, Float64), (Float64, Float64)) :
+            ((Float32, Float64),)
+        for (T, G) in precisions, n in (17, 18), kind in (:ptp, :wts, :stw),
+                d in (G(-0.013), G(0.013))
+            wf = WaveFront(array(ones(Complex{T}, n, n)), G(1.57e-6), G(4.11e-5),
+                G(0.01), one(G))
+            ctx = RunContext(wf)
+            p = Proper.prepare_propagation(wf, d, ctx; kind, phase_storage=:axes)
+            phase = kind === :ptp ? p.transfer : kind === :wts ? p.before : p.after
+            @test phase isa Proper.PhaseAxes
+            @test sizeof(phase) == 2 * (fld(n, 2) + 1) * sizeof(Complex{T})
+            @test isempty(Proper.qphase_workspace(ctx).xphase)
+            check_phase_factors(p, wf, d, ctx, kind, synchronize)
+        end
+    end
+end
+
 function check_prepared_propagation(array, synchronize; capture=nothing, replay=nothing)
+    check_phase_axes(array, synchronize)
     check_propagation_batch_kernels(array,synchronize;capture,replay)
     check_inplace_propagation(array,synchronize;capture,replay)
     array===Array && check_propagation_observer()

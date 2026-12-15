@@ -1448,6 +1448,19 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
   Float32/Float64 field and geometry combinations. With warm plans the
   1024² mixed-precision PTP preparation fell from 10,494,288 to 2,105,592
   allocated bytes.
+- Separable phase storage (2026-12-15). `prepare_propagation` accepts
+  `phase_storage=:axes` for applications that reuse fixed optical trains.
+  Each axis owns `fld(n, 2) + 1` phasors in field precision. Sampling and
+  the signed Nyquist coordinate still refer to the original grid. The
+  frequency scale multiplies the rounded horizontal phasor before the
+  two axes are combined. The unit complex multiplier retains the eager
+  result's signed zeros. CPU axes use the same geometry-precision
+  coefficient as the ordinary CPU FFT loop, including Float32 geometry.
+  Nonseparable backends keep their ordinary phase
+  representation. The default policy remains `:quadrant`.
+  On the Radeon 680M, a 4096² ComplexF32 transform with Float64 geometry
+  allocated 32,784 device bytes for axes versus 33,587,208 for a quadrant.
+  All coefficients matched for PTP, WTS and STW at 1024², 3072² and 4096².
 - CPU FFT execution (2026-12-15) shares one padded buffer between ordinary
   and prepared transforms in the same workspace. A single-threaded x86-64
   FFTW estimate for square ComplexF32 grids of side 512, 1024, 3072 or
