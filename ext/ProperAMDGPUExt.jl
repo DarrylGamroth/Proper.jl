@@ -103,4 +103,19 @@ end
     return AMDGPU.device(out) == AMDGPU.device(stack) && Proper._is_dense_output_slice(out, stack, i)
 end
 
+# Cache the host launch code for single-precision fields with double-precision
+# reference geometry. Infer the default buffer and workspace types without
+# allocating a device array or opening a HIP context during precompilation.
+if Base.generating_output()
+    let field = Base.promote_op(AMDGPU.ROCMatrix{ComplexF32}, UndefInitializer, Int, Int)
+        context = Base.promote_op(Proper.RunContext, Type{field})
+        if isconcretetype(field) && isconcretetype(context)
+            wavefront = Proper.WaveFront{Float32,field,fieldtype(context, :workspace),Float64}
+            precompile(Proper.prop_circular_aperture, (wavefront, Float64))
+            precompile(Proper.prop_lens, (wavefront, Float64, context, String))
+            precompile(Proper.prop_propagate, (wavefront, Float64, context, String))
+        end
+    end
+end
+
 end
