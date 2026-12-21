@@ -273,14 +273,17 @@ end
     planning_scratch = similar(ws.scratch)
     fill!(planning_scratch, zero(eltype(planning_scratch)))
     # The dense plans retain the worker count selected while they are made.
-    forward_plan, backward_plan, pending = FFTW.@exclusive begin
-        eligible = T === Float32 && Sys.ARCH === :x86_64 && FFTW.fftw_provider == "fftw" &&
-            ny == nx && ny in (512, 1024, 3072, 4096) && flags == FFTW.ESTIMATE && FFTW.get_num_threads() == 1
+    forward_plan, backward_plan, workers = FFTW.@exclusive begin
+        workers = FFTW.get_num_threads()
         forward = FFTW.plan_fft!(planning_scratch; flags)
         backward = FFTW.plan_bfft!(planning_scratch; flags)
-        (forward, backward, eligible ? missing : nothing)
+        (forward, backward, workers)
     end
-    ws.padded = pending
+    reason = _padding_eligibility(T, ny, nx, flags, workers)
+    if reason !== :eligible
+        @debug "Dense propagation FFT" reason T ny nx flags workers
+    end
+    ws.padded = reason === :eligible ? missing : nothing
     ws.forward_plan = forward_plan
     ws.backward_plan = backward_plan
     ws.plan_flags = flags
@@ -292,6 +295,24 @@ end
     return _ensure_fft_plans!(fft_plan_exec_style(typeof(ws.scratch)), ws, ny, nx, planning)
 end
 
+function _padding_eligibility(T, ny, nx, flags, workers)
+    T === Float32 || return :precision
+    Sys.ARCH === :x86_64 || return :architecture
+    FFTW.fftw_provider == "fftw" || return :provider
+    ny == nx && ny in (512, 1024, 3072, 4096) || return :grid
+    flags == FFTW.ESTIMATE || return :planning_flags
+    workers == 1 || return :workers
+    return :eligible
+end
+
+function _padding_reason(forward, backward)
+    any(isempty, forward) && return :forward_unavailable
+    first(forward) == last(forward) || return :forward_mismatch
+    any(isempty, backward) && return :backward_unavailable
+    first(backward) == last(backward) || return :backward_mismatch
+    return :matching
+end
+
 # On these dense ComplexF32 grids the column stride is a multiple of 4096
 # bytes. On x86 this stride can dominate single-threaded FFTW execution.
 # Three extra cache lines separate adjacent columns in the execution buffer.
@@ -301,17 +322,18 @@ function _plan_padded_propagation_ffts(field::Matrix{ComplexF32}, forward, backw
     scratch = view(storage, 1:ny, :)
     # This scoped setting takes FFTW's planner lock for both plans and their
     # printed decompositions, and restores the current process setting.
-    return FFTW.set_num_threads(1) do
+    pf, pb, reason = FFTW.set_num_threads(1) do
         pf = FFTW.plan_fft!(scratch; flags=FFTW.ESTIMATE)
         pb = FFTW.plan_bfft!(scratch; flags=FFTW.ESTIMATE)
         # Imported wisdom or different strides can change the arithmetic.
-        for (dense, padded) in ((forward, pf), (backward, pb))
-            signature = FFTW.sprint_plan(dense)
-            isempty(signature) && return nothing
-            signature == FFTW.sprint_plan(padded) || return nothing
-        end
-        return PaddedPropagationFFTs(storage, pf, pb)
+        reason = _padding_reason(
+            (FFTW.sprint_plan(forward), FFTW.sprint_plan(pf)),
+            (FFTW.sprint_plan(backward), FFTW.sprint_plan(pb)))
+        (pf, pb, reason)
     end
+    @debug "Propagation FFT layout" reason ny nx workers=1 flags=FFTW.ESTIMATE
+    reason === :matching || return nothing
+    return PaddedPropagationFFTs(storage, pf, pb)
 end
 
 _padded_propagation_ffts!(ws, forward, backward) = nothing

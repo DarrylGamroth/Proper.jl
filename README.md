@@ -388,11 +388,27 @@ Those topology commands write
 `bench/reports/julia_thread_topology_cpu_batch.json` by default. BLAS remains at
 one thread unless a measured workload demonstrates meaningful BLAS work.
 
-For ordinary CPU Fresnel propagation on square `ComplexF32` grids of side 1024, 3072 or 4096,
+For ordinary and prepared CPU Fresnel propagation on square `ComplexF32` grids
+of side 512, 1024, 3072 or 4096,
 single-worker x86-64 FFTW estimates can be sensitive to the column stride.
 PROPER uses a padded transform buffer when FFTW reports the same forward and
 backward decompositions as for the dense field. Each active workspace reuses
-8.19, 72.56 or 128.75 MiB of additional memory, respectively. All pupil samples pass through the optical train.
+2.09, 8.19, 72.56 or 128.75 MiB of additional memory, respectively.
+All pupil samples pass through the optical train.
+
+FFTW wisdom from earlier planning can change the layout selected for a new
+workspace. For repeatable execution, prepare both directions before unrelated
+planning and reuse the workspace. Resetting the FFT workspace discards its
+plans. Use `JULIA_DEBUG=Proper` to see planning flags, worker count and the
+first reason padding was declined. A `:matching` decision selects padding.
+
+Run the [planning history experiment](bench/julia/core/fft_planning_history.jl)
+in a separate Julia process. It clears process-wide wisdom between cases,
+compares both strides and checks the original plans after each change.
+
+```sh
+JULIA_DEBUG=Proper julia --startup-file=no -t1 --project=. bench/julia/core/fft_planning_history.jl
+```
 
 For correctness-gated prepared-call latency distributions and raw HdrHistogram
 logs:

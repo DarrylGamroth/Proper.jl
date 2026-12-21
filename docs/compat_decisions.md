@@ -1469,7 +1469,7 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
   The buffer holds `(n + 24) * n` complex samples. Dense CPU destinations
   with whole groups of 256 rows use contiguous column segments for
   pointwise kernels. Other layouts keep the 16 × 16 workgroups.
-  The [CPU benchmark](../bench/julia/core/prepared_fft_layout.jl) compares
+  The [CPU benchmark](https://github.com/DarrylGamroth/Proper.jl/blob/main/bench/julia/core/prepared_fft_layout.jl) compares
   FFT layouts, native Julia loops and the ordinary CPU route. On a Ryzen 7
   6800H with Julia 1.13.5, FFTW.jl 1.10.0 and one thread, alternating the
   original and revised layouts reduced median Float32 PTP time from 25.62
@@ -1477,6 +1477,27 @@ This log records decisions when Python 3.3.4, MATLAB 3.3.1, and manual intent di
   digests matched the `cc156f3` baseline through 4096². The three-transform
   raw train went from 128 to zero allocated bytes after eliminating the
   closures used to validate empty multiplier tuples.
+- FFT planning history (2026-12-21, [#4](https://github.com/DarrylGamroth/Proper.jl/issues/4)).
+  Keep the two-direction equivalence check and dense fallback. FFTW wisdom
+  can change the decompositions chosen by a new estimate. Prepare and retain
+  the workspace before unrelated planning. For long runs, benchmark the
+  existing `FFTMeasureStyle()` for both directions. Proper leaves global
+  wisdom alone. For diagnostics, enable `JULIA_DEBUG=Proper` during preparation.
+  The [history experiment](https://github.com/DarrylGamroth/Proper.jl/blob/main/bench/julia/core/fft_planning_history.jl)
+  runs in a disposable process. On a Ryzen 9 9950X3D with Julia 1.13.5,
+  FFTW.jl 1.10.0 and FFTW 3.3.11 on CPU 8, measuring just the 1024² dense
+  forward transform caused a forward mismatch. The dense backward estimate
+  then took 32.53–36.55 ms versus 3.40–3.46 ms with fresh padding
+  (two processes, 17 warmed calls each). Importing wisdom for both forward
+  strides reproduced the mismatch. Clearing wisdom restored padding. The
+  480² control stayed dense. Previously prepared plans stayed bound.
+  In the [AOS WP41 replay](https://github.com/DarrylGamroth/AdaptiveOpticsSim.jl/blob/43a3b464/benchmarks/cpu/fft.jl),
+  fresh, dense forward-only and dense bidirectional planning histories gave
+  median nominal SPIDERS frames of 86.10, 233.23 and 56.39 ms and GPI2
+  frames of 122.73, 115.18 and 107.64 ms respectively (seven warmed frames).
+  Priming both directions on both grids cost 1.12 s. Including graph setup,
+  that cost was recovered after about 24 pairs of frames against fresh
+  estimates on this host. These workloads do not establish a general cutoff.
 - Transform continuation (2026-11-03): Extend adjacent prepared pairs to
   nonempty homogeneous tuples and ordered sampled input multipliers. Retain
   every transform's gain, scaling and multiplier order while keeping fields
