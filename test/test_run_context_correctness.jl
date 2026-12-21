@@ -31,6 +31,19 @@ end
 end
 
 @testset "RunContext numerical correctness" begin
+    @testset "CPU FFT layout decision" begin
+        # Wisdom can change either direction independently. Never accept two
+        # unavailable signatures as evidence that the decompositions agree.
+        match_pair = ("same", "same")
+        different = ("dense", "padded")
+        unavailable = ("", "")
+        @test Proper._padding_reason(match_pair, match_pair) == :matching
+        @test Proper._padding_reason(different, match_pair) == :forward_mismatch
+        @test Proper._padding_reason(match_pair, different) == :backward_mismatch
+        @test Proper._padding_reason(unavailable, match_pair) == :forward_unavailable
+        @test Proper._padding_reason(match_pair, ("dense", "")) == :backward_unavailable
+    end
+
     @testset "CPU propagation FFT layout and plan lifetime" begin
         # Check each direction independently against an ordinary dense plan.
         # Other CPUs and FFTW builds can legitimately select dense execution.
