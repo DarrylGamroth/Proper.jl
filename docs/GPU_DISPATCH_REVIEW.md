@@ -269,6 +269,24 @@ activities respectively. All used ordinary propagation with zero join
 kernels. The production graph omits the Proper relay. These checks exclude
 the rest of the AO loop, detector transport and controller.
 
+A later complete GPI2 optical-reference capture (AdaptiveOpticsSim
+a7c3ec2b, simulations e849bfd, Proper ccd3e31) used 11 transfer kernels
+and 32 transforms per frame on the 480² grid. Unlike the isolated
+components above, it also launched propagation joins. The two cuFFT
+kernel families alone averaged 392 µs per frame over ten frames.
+Separately timed relay replay took 513 µs.
+
+[Relay layout benchmark](../bench/julia/cuda/relay_fft_layout.jl)
+compares a native 480² ComplexF32 transfer pair against contiguous
+one-axis transforms with two transposes. Both captures include input
+restoration, transfer multiplication and normalization. With Julia
+1.13.5, CUDA.jl 6.6.0 and an RTX 3080, 201 alternating warmed event
+samples gave medians of 37.89 and 55.30 µs respectively. Relative
+errors against FFTW were 3.58 × 10⁻⁷ or less for native and
+3.80 × 10⁻⁷ or less for split. Splitting also required another
+1,843,200 bytes for the spectrum. Retain native transforms for
+this pair. These timings exclude planning and capture.
+
 The three 1024² Float64 CAL2 reference graphs and the three Float32
 C-RED 2 cameras also captured without joins. The 3072² Float64 SCC
 cameras did too. All successful captures were checked with a changing
