@@ -173,6 +173,7 @@ end
             wf = WaveFront(ones(Complex{T}, n, n), T(1e-6), one(T), zero(T), one(T))
             for dark in (false, true), (a, b, shift, angle) in (
                     (3.5, 5.25, 0, 0), (n/2, n/2, 0, 0), (n, 3.75, 0, 0),
+                    (3.5, 3.5, 0, 0), (n/2 - 0.125, n/2 - 0.125, 0, 0), (n, n, 0, 0),
                     (0.6, 0.6, 0, 0), (4, 5, 0.25, 0), (4, 5, 0, 17))
                 opts = Proper.EllipseOptions{T}(false, dark, T(angle))
                 U = promote_type(T, typeof(wf.sampling_m))
