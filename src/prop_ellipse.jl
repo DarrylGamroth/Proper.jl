@@ -163,6 +163,34 @@ function _prop_ellipse!(
     geom = ellipse_geometry(T, wf, xradius, yradius, xc, yc, opts)
     fill!(image, opts.dark ? one(T) : zero(T))
 
+    # With no rotation, reflecting either coordinate only reverses the
+    # symmetric subpixel offsets. Evaluate each absolute pixel pair once.
+    # The negative half includes the unmatched edge of an even grid.
+    c = n ÷ 2
+    if T <: Union{Float32,Float64} && max(n, nsub) < maxintfloat(T) &&
+            geom.xcenter_pix == geom.ycenter_pix == c && iszero(geom.sint) &&
+            geom.minx_pix <= c <= geom.maxx_pix <= 2c - geom.minx_pix &&
+            geom.miny_pix <= c <= geom.maxy_pix <= 2c - geom.miny_pix
+        @inbounds for x in geom.minx_pix:c
+            rx = 2c - x
+            for y in geom.miny_pix:c
+                ry = 2c - y
+                value = ellipse_mask_value(T(x - c), T(y - c), geom, opts.dark, nsub)
+                image[y + 1, x + 1] = value
+                if ry <= geom.maxy_pix
+                    image[ry + 1, x + 1] = value
+                end
+                if rx <= geom.maxx_pix
+                    image[y + 1, rx + 1] = value
+                    if ry <= geom.maxy_pix
+                        image[ry + 1, rx + 1] = value
+                    end
+                end
+            end
+        end
+        return image
+    end
+
     @inbounds for ypix in geom.miny_pix:geom.maxy_pix
         y0 = T(ypix) - geom.ycenter_pix
         for xpix in geom.minx_pix:geom.maxx_pix

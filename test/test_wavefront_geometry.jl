@@ -164,3 +164,31 @@ end
     Proper._apply_carrier_phase!(wf, 1f0, Proper.TrackCarrierPhase())
     @test wf.field[1] ≈ cispi(2 * rem(1.0, wavelength, RoundNearest) / wavelength) rtol=1e-6
 end
+
+@testset "CPU ellipse reflection preserves every sampled edge" begin
+    saved = Proper.antialias_subsampling()
+    try
+        for nsub in (1, 3, 11), T in (Float32, Float64), n in (15, 16, 32)
+            prop_set_antialiasing(nsub)
+            wf = WaveFront(ones(Complex{T}, n, n), T(1e-6), one(T), zero(T), one(T))
+            for dark in (false, true), (a, b, shift, angle) in (
+                    (3.5, 5.25, 0, 0), (n/2, n/2, 0, 0), (n, 3.75, 0, 0),
+                    (0.6, 0.6, 0, 0), (4, 5, 0.25, 0), (4, 5, 0, 17))
+                opts = Proper.EllipseOptions{T}(false, dark, T(angle))
+                U = promote_type(T, typeof(wf.sampling_m))
+                geom = Proper.ellipse_geometry(U, wf, a, b, shift, 0, opts)
+                expected = fill(T(dark), n, n)
+                # Evaluate both halves independently, including clipped boundaries.
+                for x in geom.minx_pix:geom.maxx_pix, y in geom.miny_pix:geom.maxy_pix
+                    expected[y+1, x+1] = Proper.ellipse_mask_value(U(x) - geom.xcenter_pix,
+                        U(y) - geom.ycenter_pix, geom, dark, nsub)
+                end
+                actual = fill(T(NaN), n, n)
+                prop_ellipse!(actual, wf, a, b, shift, 0; DARK=dark, ROTATION=angle)
+                @test isequal(actual, expected)
+            end
+        end
+    finally
+        prop_set_antialiasing(saved)
+    end
+end
