@@ -171,11 +171,16 @@ function _prop_ellipse!(
             geom.xcenter_pix == geom.ycenter_pix == c && iszero(geom.sint) &&
             geom.minx_pix <= c <= geom.maxx_pix <= 2c - geom.minx_pix &&
             geom.miny_pix <= c <= geom.maxy_pix <= 2c - geom.miny_pix
+        # A circle also preserves coverage across the diagonal. With x
+        # increasing, column y is complete whenever y < x.
+        circle = image isa Matrix && geom.xrad_pix == geom.yrad_pix <= c &&
+            geom.minx_pix == geom.miny_pix && geom.maxx_pix == geom.maxy_pix
         @inbounds for x in geom.minx_pix:c
             rx = 2c - x
             for y in geom.miny_pix:c
                 ry = 2c - y
-                value = ellipse_mask_value(T(x - c), T(y - c), geom, opts.dark, nsub)
+                value = circle && y < x ? image[x + 1, y + 1] :
+                    ellipse_mask_value(T(x - c), T(y - c), geom, opts.dark, nsub)
                 image[y + 1, x + 1] = value
                 if ry <= geom.maxy_pix
                     image[ry + 1, x + 1] = value
