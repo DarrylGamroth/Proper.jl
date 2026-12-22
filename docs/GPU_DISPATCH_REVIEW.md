@@ -276,7 +276,7 @@ components above, it also launched propagation joins. The two cuFFT
 kernel families alone averaged 392 µs per frame over ten frames.
 Separately timed relay replay took 513 µs.
 
-[Relay layout benchmark](../bench/julia/cuda/relay_fft_layout.jl)
+The benchmark in `bench/julia/cuda/relay_fft_layout.jl`
 compares a native 480² ComplexF32 transfer pair against contiguous
 one-axis transforms with two transposes. Both captures include input
 restoration, transfer multiplication and normalization. With Julia
