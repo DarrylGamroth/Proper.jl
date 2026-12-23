@@ -44,6 +44,27 @@ end
         @test Proper._padding_reason(match_pair, ("dense", "")) == :backward_unavailable
     end
 
+    @testset "Padded FFT column boundaries" begin
+        # Exercise both copies even on hosts that normally select dense
+        # execution. The odd height also tests the vectorized loop tail.
+        initial = randn(MersenneTwister(517), ComplexF32, 35, 41)
+        storage = fill(ComplexF32(NaN), 59, 41)
+        scratch = view(storage, 1:35, :)
+        for plan in (plan_fft!(scratch), plan_bfft!(scratch))
+            padded = Proper.PaddedFFTPlan(storage, plan)
+            copyto!(scratch, initial)
+            expected = copy(plan * scratch)
+            fill!(storage, ComplexF32(NaN))
+            actual = copy(initial)
+            @test padded * actual === actual
+            @test reinterpret(UInt8, vec(actual)) == reinterpret(UInt8, vec(expected))
+            @test all(isnan, view(storage, 36:59, :))
+            @test_throws DimensionMismatch padded * similar(initial, 41, 35)
+            copyto!(actual, initial)
+            @test (@allocated padded * actual) == 0
+        end
+    end
+
     @testset "CPU propagation FFT layout and plan lifetime" begin
         # Check each direction independently against an ordinary dense plan.
         # Other CPUs and FFTW builds can legitimately select dense execution.
