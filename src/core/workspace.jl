@@ -358,13 +358,24 @@ end
 @inline _propagation_plan(::FFTWBwdPlan2D, p::PaddedPropagationFFTs) =
     PaddedFFTPlan(p.storage, p.backward)
 
+# Exactly one of these matrices is the padded workspace. Iterate each
+# contiguous run directly, leaving the unused end of every column alone.
+function _copy_fft_columns!(dest, src)
+    axes(dest) == axes(src) || throw(DimensionMismatch("FFT field axes differ"))
+    @inbounds for j in axes(src, 2)
+        @simd for i in axes(src, 1)
+            dest[i, j] = src[i, j]
+        end
+    end
+    return dest
+end
+
 # Like FFTW's in-place plans, multiplication overwrites and returns the input.
 function Base.:*(p::PaddedFFTPlan, field::Matrix{ComplexF32})
-    scratch = view(p.storage, 1:size(field, 1), :)
-    copyto!(scratch, field)
+    scratch = view(p.storage, 1:size(p.plan, 1), :)
+    _copy_fft_columns!(scratch, field)
     LinearAlgebra.mul!(scratch, p.plan, scratch)
-    copyto!(field, scratch)
-    return field
+    return _copy_fft_columns!(field, scratch)
 end
 
 @inline _propagation_fft!(field, plan, ::Nothing) = LinearAlgebra.mul!(field, plan, field)
