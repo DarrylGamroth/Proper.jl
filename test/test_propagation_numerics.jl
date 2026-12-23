@@ -137,6 +137,25 @@ end
         end
     end
 
+    @testset "STW normalizes each FFT sample before multiplying by phase" begin
+        for T in (Float32, Float64), n in (7, 12), d in (0.037, -0.037, 0.0)
+            field = [Complex{T}(i / 17, j / 11) for i in 1:n, j in 1:n]
+            wf = Proper.WaveFront(copy(field), T(632.8e-9), T(1.7e-3), zero(T), one(T))
+            ctx = Proper.resolve_run_context(wf)
+            ws = Proper.fft_workspace(ctx)
+            style = Proper.fft_style(ctx)
+            # Uncurved FFT followed by a separate phase is the original order.
+            Proper._signed_fft_step!(style, wf, d, n, ctx, ws, nothing)
+            prop_qphase(wf, d, ctx)
+            expected = copy(wf.field)
+            copyto!(wf.field, field)
+            storage = wf.field
+            Proper._signed_fft_step!(style, wf, d, n, ctx, ws, d)
+            @test wf.field === storage
+            @test isequal(wf.field, expected)
+        end
+    end
+
     @testset "coordinate and unit conversions are explicit" begin
         @test collect(Proper.coordinate_axis(4, 0.25)) == [-0.5, -0.25, 0.0, 0.25]
         @test collect(Proper.coordinate_axis(5, 0.25)) == [-0.5, -0.25, 0.0, 0.25, 0.5]
