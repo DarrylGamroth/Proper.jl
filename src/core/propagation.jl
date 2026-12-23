@@ -34,10 +34,15 @@ end
         _propagation_fft!(f, pbfft, padded)
     end
 
-    # Match legacy normalization: both branches scale by 1/n.
-    rmul!(f, inv(T(n)))
+    # STW can normalize each sample on the way into its phase product.
+    # WTS already applied the phase before the FFT.
     wf.field = f
-    return curvature === nothing ? wf : prop_qphase(wf, curvature, ctx)
+    scale = inv(T(n))
+    if curvature === nothing
+        rmul!(f, scale)
+        return wf
+    end
+    return _prop_qphase_strided!(wf, curvature, qphase_workspace(ctx), scale)
 end
 
 @inline function _signed_fft_step!(

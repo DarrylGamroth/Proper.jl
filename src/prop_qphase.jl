@@ -4,12 +4,18 @@
     return p <= cut ? p : (p - n)
 end
 
-@inline function _apply_separable_phase!(field::AbstractMatrix{Complex{T}}, xphase::AbstractVector{Complex{T}}, yphase::AbstractVector{Complex{T}}, scale::T=one(T)) where {T<:AbstractFloat}
+@inline function _apply_separable_phase!(field::AbstractMatrix{Complex{T}},
+    xphase::AbstractVector{Complex{T}}, yphase::AbstractVector{Complex{T}},
+    scale::T=one(T), prescale=nothing) where {T<:AbstractFloat}
     ny, nx = size(field)
     @inbounds for j in 1:nx
         xj = scale * xphase[j]
         for i in 1:ny
-            field[i, j] *= xj * yphase[i]
+            # Keep field normalization separate from phase scaling. Moving
+            # it into xj changes rounding for non-power-of-two grids.
+            value = field[i, j]
+            prescale === nothing || (value *= prescale)
+            field[i, j] = value * (xj * yphase[i])
         end
     end
     return field
@@ -46,20 +52,23 @@ end
 # The prepared field may hold only the leading quadrant. Generate the axes
 # on the full grid so both the frequency pitch and the wrap point are unchanged.
 @inline function _apply_quadratic_phase_strided!(field, k, spacing_y, spacing_x,
-    ws, scale, grid=size(field))
+    ws, scale, grid=size(field), prescale=nothing)
     ny, nx = grid
     xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
     _fill_fft_order_axis_phase!(xphase, nx, spacing_x, k)
     _fill_fft_order_axis_phase!(yphase, ny, spacing_y, k)
-    return _apply_separable_phase!(field, xphase, yphase, scale)
+    return _apply_separable_phase!(field, xphase, yphase, scale, prescale)
 end
 
-@inline function _prop_qphase_strided!(wf::WaveFront, c::Real, ws::QPhaseWorkspace, scale::Real=1)
+@inline function _prop_qphase_strided!(wf::WaveFront, c::Real, ws::QPhaseWorkspace, prescale=nothing)
     T = float(real(eltype(wf.field)))
-    c == 0 && return isone(scale) ? wf : (rmul!(wf.field, T(scale)); wf)
+    if iszero(c)
+        prescale === nothing || rmul!(wf.field, prescale)
+        return wf
+    end
     dx = wf.sampling_m
     _apply_quadratic_phase_strided!(wf.field, _spatial_phase_coefficient(wf, c),
-        dx, dx, ws, T(scale))
+        dx, dx, ws, one(T), size(wf.field), prescale)
     return wf
 end
 
