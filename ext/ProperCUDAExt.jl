@@ -129,6 +129,7 @@ function Proper.FFTWorkspace(::Type{<:CUDA.CuArray}, ::Type{T}=Float64) where {T
         false,
         false,
         nothing,
+        nothing,
     )
 end
 

@@ -131,6 +131,14 @@ struct PaddedPropagationFFTs
     backward::FFTWBwdPlan2D{Float32}
 end
 
+mutable struct _SignedFFTs
+    const strided_forward::_AxisFFT{-1}
+    const strided_backward::_AxisFFT{1}
+    const column_forward::_AxisFFT{-1}
+    const column_backward::_AxisFFT{1}
+    team::Union{Nothing,_FieldTeam{Float32}}
+end
+
 mutable struct FFTWorkspace{
     T<:AbstractFloat,
     RHO<:AbstractMatrix{T},
@@ -154,6 +162,7 @@ mutable struct FFTWorkspace{
     plans_valid::Bool
     # missing marks an eligible pair awaiting its first ordinary propagation.
     padded::Union{Missing,Nothing,PaddedPropagationFFTs}
+    signed::Union{Nothing,_SignedFFTs}
 end
 
 function FFTWorkspace(::Type{T}=Float64) where {T<:AbstractFloat}
@@ -174,6 +183,7 @@ function FFTWorkspace(::Type{T}=Float64) where {T<:AbstractFloat}
         false,
         false,
         false,
+        nothing,
         nothing,
     )
 end
@@ -198,6 +208,7 @@ function FFTWorkspace(::Type{A}, ::Type{T}=Float64) where {A<:AbstractArray,T<:A
         false,
         false,
         false,
+        nothing,
         nothing,
     )
 end
@@ -273,17 +284,20 @@ end
     planning_scratch = similar(ws.scratch)
     fill!(planning_scratch, zero(eltype(planning_scratch)))
     # The dense plans retain the worker count selected while they are made.
-    forward_plan, backward_plan, workers = FFTW.@exclusive begin
+    forward_plan, backward_plan, workers, signed = FFTW.@exclusive begin
         workers = FFTW.get_num_threads()
         forward = FFTW.plan_fft!(planning_scratch; flags)
         backward = FFTW.plan_bfft!(planning_scratch; flags)
-        (forward, backward, workers)
+        signed = _signed_fft_eligible(ws.scratch, flags, workers) ?
+            _plan_signed_ffts!(planning_scratch) : nothing
+        (forward, backward, workers, signed)
     end
     reason = _padding_eligibility(T, ny, nx, flags, workers)
     if reason !== :eligible
         @debug "Dense propagation FFT" reason T ny nx flags workers
     end
     ws.padded = reason === :eligible ? missing : nothing
+    ws.signed = signed
     ws.forward_plan = forward_plan
     ws.backward_plan = backward_plan
     ws.plan_flags = flags
@@ -293,6 +307,37 @@ end
 
 @inline function ensure_fft_plans!(ws::FFTWorkspace, ny::Integer, nx::Integer, planning::FFTPlanningStyle=FFTEstimateStyle())
     return _ensure_fft_plans!(fft_plan_exec_style(typeof(ws.scratch)), ws, ny, nx, planning)
+end
+
+# Bound this choice to the measured grid, precision and execution budget.
+# Prepare both directions before the caller exports FFTW wisdom.
+_signed_fft_eligible(field, flags, workers) = false
+function _signed_fft_eligible(field::Matrix{ComplexF32}, flags, workers)
+    return Sys.ARCH === :x86_64 && FFTW.fftw_provider == "fftw" &&
+        flags == FFTW.MEASURE && size(field) == (1024, 1024) &&
+        workers == 8 && Threads.nthreads(:default) >= 8
+end
+
+function _plan_signed_ffts!(scratch)
+    pf = FFTW.plan_fft!(scratch, (2,); flags=FFTW.MEASURE)
+    pb = FFTW.plan_bfft!(scratch, (2,); flags=FFTW.MEASURE)
+    columns = view(scratch, :, 1:64)
+    cf, cb = FFTW.set_num_threads(1) do
+        (FFTW.plan_fft!(columns, (1,); flags=FFTW.MEASURE),
+            FFTW.plan_bfft!(columns, (1,); flags=FFTW.MEASURE))
+    end
+    return _SignedFFTs(pf, pb, cf, cb, nothing)
+end
+
+@inline function _signed_ffts!(ws)
+    plans = ws.signed
+    isnothing(plans) && return nothing
+    policy = cpu_inner_kernel_policy()
+    policy.enabled && !policy.outer_parallel && length(ws.scratch) >= policy.min_elems ||
+        return nothing
+    # Only ordinary signed propagation needs these helpers.
+    isnothing(plans.team) && (plans.team = _field_team(Float32, 8))
+    return plans
 end
 
 function _padding_eligibility(T, ny, nx, flags, workers)
@@ -489,6 +534,7 @@ end
     ws.real_scratch_valid = false
     ws.plans_valid = false
     ws.padded = nothing
+    ws.signed = nothing
     ws.forward_plan = nothing
     ws.backward_plan = nothing
     ws.nx = 0
