@@ -7,6 +7,7 @@ using Statistics
 
 include("core/traits.jl")
 include("core/ka_kernels.jl")
+include("core/field_workers.jl")
 include("core/workspace.jl")
 include("core/types.jl")
 include("core/keywords.jl")

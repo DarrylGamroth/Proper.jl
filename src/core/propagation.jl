@@ -39,7 +39,7 @@ end
     wf.field = f
     scale = inv(T(n))
     if curvature === nothing
-        rmul!(f, scale)
+        _normalize_fft_field!(f, scale, qphase_workspace(ctx))
         return wf
     end
     return _prop_qphase_strided!(wf, curvature, qphase_workspace(ctx), scale)

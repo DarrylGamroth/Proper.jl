@@ -192,3 +192,83 @@ end
         end
     end
 end
+
+function _check_field_columns(T)
+    # An odd, rectangular field exercises a partial final partition.
+    ny, nx = 383, 385
+    input = [Complex{T}(sin(i / 87), cos(j / 51)) for i in 1:ny, j in 1:nx]
+    field = copy(input)
+    ws = Proper.QPhaseWorkspace(T)
+    scale = T(0.37)
+    prescale = inv(T(nx))
+    k = 1.36e6
+    dx, dy = 8.1e-6, 7.2e-6
+    axis(i, n, step) = Complex{T}(cis(k * (_oracle_fft_index(i - 1, n) * step) *
+        (_oracle_fft_index(i - 1, n) * step)))
+    x = [axis(i, nx, dx) for i in 1:nx]
+    y = [axis(i, ny, dy) for i in 1:ny]
+    expected = [input[i, j] * prescale * ((scale * x[j]) * y[i])
+        for i in 1:ny, j in 1:nx]
+    phase!() = Proper._apply_quadratic_phase_strided!(field, k, dy, dx, ws, scale,
+        size(field), prescale)
+    Proper.with_cpu_inner_kernel_parallelism(false) do
+        @test phase!() === field
+        @test ismissing(ws.team)
+    end
+    @test isequal(field, expected)
+    copyto!(field, input)
+    @test phase!() === field
+    @test isequal(field, expected)
+    @test (@allocated phase!()) == 0
+    team = Proper._field_workers!(ws, field)
+    if Threads.nthreads(:default) > 1
+        @test team.job.count == min(4, Threads.nthreads(:default))
+        @test all(h -> isnothing(h.job) && isnothing(h.failure), team.helpers)
+        @test isnothing(team.job.field) && isnothing(team.job.xphase) && isnothing(team.job.yphase)
+        # An incomplete job must report its failure and leave the helper
+        # ready for the next real submission.
+        helper = first(team.helpers)
+        helper.job = team.job
+        reset(helper.done)
+        notify(helper.start)
+        @test Proper._join_field!(team.helpers) isa Base.CapturedException
+        @test isnothing(helper.job) && isnothing(helper.failure)
+    else
+        @test isnothing(team)
+    end
+    copyto!(field, input)
+    @test Proper._normalize_fft_field!(field, prescale, ws) === field
+    @test isequal(field, input .* prescale)
+    @test (@allocated Proper._normalize_fft_field!(field, prescale, ws)) == 0
+    @test isnothing(Proper._field_workers!(ws, view(field, :, :)))
+    @test isnothing(Proper._field_workers!(ws, zeros(Complex{T}, 128, 128)))
+    Proper.FFTW.set_num_threads(1) do
+        @test Proper._field_workers!(ws, field) === team
+        Proper.reset_workspace!(ws)
+        @test isnothing(Proper._field_workers!(ws, field))
+    end
+end
+
+@testset "Dense CPU phase columns and FFT normalization" begin
+    Proper.FFTW.set_num_threads(5) do
+        for T in (Float32, Float64)
+            _check_field_columns(T)
+            n = 384
+            input = [Complex{T}(sin(i / 41), cos(j / 13)) for i in 1:n, j in 1:n]
+            for propagate! in (prop_wts, prop_stw, prop_ptp), d in (0.123, -0.123)
+                wf = Proper.WaveFront(copy(input), T(632.8e-9), T(1.7e-3), zero(T), one(T))
+                propagate! === prop_stw && (wf.reference_surface = Proper.SPHERICAL)
+                ctx = Proper.RunContext(wf)
+                Proper.with_cpu_inner_kernel_parallelism(false) do
+                    propagate!(wf, d, ctx)
+                end
+                expected = copy(wf.field)
+                trial = Proper.WaveFront(copy(input), T(632.8e-9), T(1.7e-3), zero(T), one(T))
+                propagate! === prop_stw && (trial.reference_surface = Proper.SPHERICAL)
+                propagate!(trial, d, ctx)
+                @test isequal(trial.field, expected)
+                @test trial.sampling_m == wf.sampling_m
+            end
+        end
+    end
+end

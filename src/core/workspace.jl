@@ -526,6 +526,8 @@ end
 mutable struct QPhaseWorkspace{T<:AbstractFloat,VX<:AbstractVector{Complex{T}},VY<:AbstractVector{Complex{T}}}
     xphase::VX
     yphase::VY
+    # missing until the first eligible dense call, nothing for serial FFTW.
+    team::Union{Missing,Nothing,_FieldTeam{T}}
 end
 
 QPhaseWorkspace(::Type{T}=Float64) where {T<:AbstractFloat} = QPhaseWorkspace(Matrix, T)
@@ -535,7 +537,7 @@ function QPhaseWorkspace(::Type{A}, ::Type{T}=Float64) where {A<:AbstractArray,T
     P === A || return QPhaseWorkspace(P, T)
     xphase = workspace_complex_vector(A, T, 0)
     yphase = workspace_complex_vector(A, T, 0)
-    return QPhaseWorkspace{T,typeof(xphase),typeof(yphase)}(xphase, yphase)
+    return QPhaseWorkspace{T,typeof(xphase),typeof(yphase)}(xphase, yphase, missing)
 end
 
 @inline function ensure_qphase_vectors!(ws::QPhaseWorkspace{T}, nx::Integer, ny::Integer) where {T}
@@ -545,6 +547,7 @@ end
 end
 
 @inline function reset_workspace!(ws::QPhaseWorkspace)
+    ws.team = missing
     return ws
 end
 

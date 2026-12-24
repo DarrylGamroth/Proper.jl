@@ -248,7 +248,7 @@ function _prop_run_multi_items!(
     end
 
     inner_min_elems = n >= Threads.nthreads() ? 262_144 : 0
-    inner_policy = CPUInnerKernelPolicy(true, inner_min_elems)
+    inner_policy = CPUInnerKernelPolicy(true, inner_min_elems, true)
     @threads for i in 1:n
         out, sampling = with_cpu_inner_kernel_policy(inner_policy) do
             runner(items[i], passes[i], i)
@@ -330,7 +330,7 @@ function _prop_run_multi_items(
     end
 
     inner_min_elems = n >= Threads.nthreads() ? 262_144 : 0
-    inner_policy = CPUInnerKernelPolicy(true, inner_min_elems)
+    inner_policy = CPUInnerKernelPolicy(true, inner_min_elems, true)
     first_out, first_sampling = with_cpu_inner_kernel_policy(inner_policy) do
         runner(items[1], passes[1], 1)
     end
