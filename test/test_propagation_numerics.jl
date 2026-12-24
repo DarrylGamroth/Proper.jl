@@ -219,6 +219,10 @@ function _check_field_columns(T)
     copyto!(field, input)
     @test phase!() === field
     @test isequal(field, expected)
+    # Warm steady submissions separately from the first job on a new team.
+    for _ in 1:4
+        phase!()
+    end
     @test (@allocated phase!()) == 0
     team = Proper._field_workers!(ws, field)
     if Threads.nthreads(:default) > 1
@@ -239,6 +243,9 @@ function _check_field_columns(T)
     copyto!(field, input)
     @test Proper._normalize_fft_field!(field, prescale, ws) === field
     @test isequal(field, input .* prescale)
+    for _ in 1:4
+        Proper._normalize_fft_field!(field, prescale, ws)
+    end
     @test (@allocated Proper._normalize_fft_field!(field, prescale, ws)) == 0
     @test isnothing(Proper._field_workers!(ws, view(field, :, :)))
     @test isnothing(Proper._field_workers!(ws, zeros(Complex{T}, 128, 128)))
@@ -271,4 +278,21 @@ end
             end
         end
     end
+end
+
+@testset "Field jobs drain on caller failure and accept new work" begin
+    # Exercise the protocol even when the production thread budget is one.
+    # A missing y phase fails every participant before the first field write.
+    team = Proper._field_team(Float32, 3)
+    field = fill(ComplexF32(1, -2), 7, 11)
+    x = fill(ComplexF32(0, 1), 11)
+    y = fill(ComplexF32(-1, 0), 7)
+    @test_throws ArgumentError Proper._apply_field!(team, field, x, nothing, 1f0, nothing)
+    @test all(h -> isnothing(h.job) && isnothing(h.failure), team.helpers)
+    @test isnothing(team.job.field) && isnothing(team.job.xphase) && isnothing(team.job.yphase)
+    @test all(==(ComplexF32(1, -2)), field)
+    Proper._apply_field!(team, field, x, y, 2f0, nothing)
+    @test all(==(ComplexF32(-4, -2)), field)
+    Proper._apply_field!(team, field, nothing, nothing, 0.5f0, nothing)
+    @test all(==(ComplexF32(-2, -1)), field)
 end
