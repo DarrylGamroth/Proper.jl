@@ -28,7 +28,7 @@ function _prop_ptp_fft!(
     _apply_fft_quadratic_phase_strided!(f, kphase, dx, qphase_workspace(ctx), inv(T(n)))
 
     _propagation_fft!(f, pbfft, padded)
-    rmul!(f, inv(T(n)))
+    _normalize_fft_field!(f, inv(T(n)), qphase_workspace(ctx))
     wf.field = f
     return wf
 end

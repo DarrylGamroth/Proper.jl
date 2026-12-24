@@ -388,6 +388,21 @@ Those topology commands write
 `bench/reports/julia_thread_topology_cpu_batch.json` by default. BLAS remains at
 one thread unless a measured workload demonstrates meaningful BLAS work.
 
+Ordinary CPU propagation can split quadratic phase products and FFT
+normalization across disjoint columns of dense `ComplexF32` and
+`ComplexF64` matrices with at least 131,072 samples. Configure
+`prop_fftw_threads(n)` before warming a context. On first eligible use
+the phase workspace takes the smaller of that setting, the default Julia
+thread count and four. The count includes the caller. Reset or recreate
+the workspace to change it. The cap leaves FFTW's own plans unchanged.
+
+The helpers share existing field and phase storage and join before the
+next transform. Small fields, views, prepared quadrant construction and
+outer-threaded `prop_run_multi` use the serial field loop. Independent
+concurrent calls still need separate contexts. The
+[paired replay](bench/julia/steady_state/optical_field_columns.jl)
+compares the serial and parallel field loops at fixed FFTW settings.
+
 For ordinary and prepared CPU Fresnel propagation on square `ComplexF32` grids
 of side 512, 1024, 3072 or 4096,
 single-worker x86-64 FFTW estimates can be sensitive to the column stride.

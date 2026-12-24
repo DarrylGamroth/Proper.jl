@@ -86,8 +86,10 @@ end
     @test samplings == Float32[1, 2, 3, 4]
 
     inner_enabled = fill(true, 4)
+    outer_parallel = fill(false, 4)
     inner_min_elems = fill(0, 4)
     nested_runner = function (item, pass, slot)
+        outer_parallel[slot] = Proper.cpu_inner_kernel_policy().outer_parallel
         inner_enabled[slot] = Proper.cpu_inner_kernel_parallelism_enabled()
         inner_min_elems[slot] = Proper.cpu_inner_kernel_min_elems()
         return fill(Float32(item + pass), 2, 3), Float32(slot)
@@ -99,6 +101,7 @@ end
         nested_runner,
     )
     @test all(inner_enabled)
+    @test all(==(Threads.nthreads() > 1), outer_parallel)
     expected_min_elems = Threads.nthreads() > 1 && length(inner_enabled) >= Threads.nthreads() ? 262_144 : 0
     @test all(==(expected_min_elems), inner_min_elems)
 

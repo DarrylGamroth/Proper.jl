@@ -115,9 +115,10 @@ const CPU_INNER_KERNEL_POLICY_KEY = :Proper_CPU_INNER_KERNEL_POLICY
 struct CPUInnerKernelPolicy
     enabled::Bool
     min_elems::Int
+    outer_parallel::Bool
 end
 
-const DEFAULT_CPU_INNER_KERNEL_POLICY = CPUInnerKernelPolicy(true, 0)
+const DEFAULT_CPU_INNER_KERNEL_POLICY = CPUInnerKernelPolicy(true, 0, false)
 
 @inline cpu_inner_kernel_policy() =
     get(task_local_storage(), CPU_INNER_KERNEL_POLICY_KEY, DEFAULT_CPU_INNER_KERNEL_POLICY)::CPUInnerKernelPolicy
@@ -134,7 +135,8 @@ const DEFAULT_CPU_INNER_KERNEL_POLICY = CPUInnerKernelPolicy(true, 0)
 end
 
 @inline function with_cpu_inner_kernel_parallelism(f::F, enabled::Bool) where {F<:Function}
-    return with_cpu_inner_kernel_policy(f, CPUInnerKernelPolicy(enabled, 0))
+    policy = CPUInnerKernelPolicy(enabled, 0, cpu_inner_kernel_policy().outer_parallel)
+    return with_cpu_inner_kernel_policy(f, policy)
 end
 
 @inline cpu_interp_ka_min_elems(nthreads::Integer=Base.Threads.nthreads()) =

@@ -7,8 +7,12 @@ end
 @inline function _apply_separable_phase!(field::AbstractMatrix{Complex{T}},
     xphase::AbstractVector{Complex{T}}, yphase::AbstractVector{Complex{T}},
     scale::T=one(T), prescale=nothing) where {T<:AbstractFloat}
-    ny, nx = size(field)
-    @inbounds for j in 1:nx
+    return _phase_columns!(field, xphase, yphase, scale, prescale, axes(field, 2))
+end
+
+function _phase_columns!(field, xphase, yphase, scale, prescale, columns)
+    ny = size(field, 1)
+    @inbounds for j in columns
         xj = scale * xphase[j]
         for i in 1:ny
             # Keep field normalization separate from phase scaling. Moving
@@ -19,6 +23,32 @@ end
         end
     end
     return field
+end
+
+# A worker only sees disjoint dense columns. Views, small fields and
+# serial or outer-parallel executions keep the ordinary loop.
+_field_workers!(ws, field) = nothing
+function _field_workers!(ws::QPhaseWorkspace{T,Vector{Complex{T}},Vector{Complex{T}}},
+        field::Matrix{Complex{T}}) where {T<:Union{Float32,Float64}}
+    length(field) >= 131_072 || return nothing
+    Threads.nthreads(:default) > 1 || return nothing
+    policy = cpu_inner_kernel_policy()
+    policy.enabled && !policy.outer_parallel && length(field) >= policy.min_elems || return nothing
+    team = ws.team
+    if ismissing(team)
+        # Snapshot the planner budget once. In complete CPU replays the
+        # last few workers cost more in tail latency than they saved.
+        count = FFTW.@exclusive min(4, Threads.nthreads(:default), Int(FFTW.get_num_threads()))
+        team = count > 1 ? _field_team(T, count) : nothing
+        ws.team = team
+    end
+    return team
+end
+
+function _normalize_fft_field!(field, scale, ws)
+    team = _field_workers!(ws, field)
+    isnothing(team) && return rmul!(field, scale)
+    return _apply_field!(team, field, nothing, nothing, scale, nothing)
 end
 
 @inline function _fill_fft_order_axis_phase!(phase::AbstractVector{Complex{T}}, n::Int, spacing::Real, k::Real) where {T<:AbstractFloat}
@@ -56,14 +86,21 @@ end
     ny, nx = grid
     xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
     _fill_fft_order_axis_phase!(xphase, nx, spacing_x, k)
-    _fill_fft_order_axis_phase!(yphase, ny, spacing_y, k)
-    return _apply_separable_phase!(field, xphase, yphase, scale, prescale)
+    if nx == ny && spacing_x === spacing_y
+        copyto!(yphase, xphase)
+    else
+        _fill_fft_order_axis_phase!(yphase, ny, spacing_y, k)
+    end
+    # A prepared quadrant is built only once on the full-grid axes.
+    team = size(field) == grid ? _field_workers!(ws, field) : nothing
+    isnothing(team) && return _apply_separable_phase!(field, xphase, yphase, scale, prescale)
+    return _apply_field!(team, field, xphase, yphase, scale, prescale)
 end
 
 @inline function _prop_qphase_strided!(wf::WaveFront, c::Real, ws::QPhaseWorkspace, prescale=nothing)
     T = float(real(eltype(wf.field)))
     if iszero(c)
-        prescale === nothing || rmul!(wf.field, prescale)
+        prescale === nothing || _normalize_fft_field!(wf.field, prescale, ws)
         return wf
     end
     dx = wf.sampling_m
