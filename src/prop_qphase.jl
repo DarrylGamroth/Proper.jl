@@ -79,10 +79,7 @@ end
         _spatial_phase_coefficient(wf, curvature))
 end
 
-# The prepared field may hold only the leading quadrant. Generate the axes
-# on the full grid so both the frequency pitch and the wrap point are unchanged.
-@inline function _apply_quadratic_phase_strided!(field, k, spacing_y, spacing_x,
-    ws, scale, grid=size(field), prescale=nothing)
+@inline function _quadratic_phase_axes!(ws, grid, spacing_y, spacing_x, k)
     ny, nx = grid
     xphase, yphase = ensure_qphase_vectors!(ws, nx, ny)
     _fill_fft_order_axis_phase!(xphase, nx, spacing_x, k)
@@ -91,6 +88,14 @@ end
     else
         _fill_fft_order_axis_phase!(yphase, ny, spacing_y, k)
     end
+    return xphase, yphase
+end
+
+# The prepared field may hold only the leading quadrant. Generate the axes
+# on the full grid so both the frequency pitch and the wrap point are unchanged.
+@inline function _apply_quadratic_phase_strided!(field, k, spacing_y, spacing_x,
+    ws, scale, grid=size(field), prescale=nothing)
+    xphase, yphase = _quadratic_phase_axes!(ws, grid, spacing_y, spacing_x, k)
     # A prepared quadrant is built only once on the full-grid axes.
     team = size(field) == grid ? _field_workers!(ws, field) : nothing
     isnothing(team) && return _apply_separable_phase!(field, xphase, yphase, scale, prescale)

@@ -1,3 +1,5 @@
+const _AxisFFT{K} = FFTW.cFFTWPlan{ComplexF32,K,true,2,Tuple{Int}}
+
 # CPU fields are column major. A helper owns all writes in its column
 # range. Submitted data is borrowed only until the join.
 mutable struct _FieldJob{T}
@@ -7,6 +9,7 @@ mutable struct _FieldJob{T}
     scale::T
     prescale::Union{Nothing,T}
     count::Int
+    transform::Union{Nothing,_AxisFFT{-1},_AxisFFT{1}}
 end
 
 mutable struct _FieldSignal{T}
@@ -33,6 +36,27 @@ function _field_part!(job, index)
     field = something(job.field)
     nx = size(field, 2)
     columns = (fld((index - 1) * nx, job.count) + 1):fld(index * nx, job.count)
+    transform = job.transform
+    if isnothing(transform)
+        return _finish_columns!(job, field, columns)
+    end
+    return _transform_columns!(job, field, columns, transform)
+end
+
+# Each plan executes on contiguous columns with one native FFTW thread.
+# Consume the transformed block before advancing to the next one.
+function _transform_columns!(job, field, columns, transform)
+    width = size(transform, 2)
+    for j in first(columns):width:last(columns)
+        block = j:(j + width - 1)
+        tile = view(field, :, block)
+        mul!(tile, transform, tile)
+        _finish_columns!(job, field, block)
+    end
+    return nothing
+end
+
+function _finish_columns!(job, field, columns)
     if isnothing(job.xphase)
         _scale_columns!(field, job.scale, columns)
     else
@@ -68,7 +92,7 @@ function _field_signal(::Type{T}, index) where {T}
 end
 
 function _field_team(::Type{T}, count) where {T}
-    job = _FieldJob{T}(nothing, nothing, nothing, one(T), nothing, count)
+    job = _FieldJob{T}(nothing, nothing, nothing, one(T), nothing, count, nothing)
     return _FieldTeam(job, [_field_signal(T, i) for i in 2:count])
 end
 
@@ -82,13 +106,18 @@ function _join_field!(helpers)
     return failure
 end
 
-function _apply_field!(team, field, xphase, yphase, scale, prescale)
+function _apply_field!(team, field, xphase, yphase, scale, prescale, transform=nothing)
     (; job, helpers) = team
+    # A partial block could cross the next worker's column boundary.
+    if !isnothing(transform) && !iszero(size(field, 2) % (job.count * size(transform, 2)))
+        throw(DimensionMismatch("each FFT worker requires whole column blocks"))
+    end
     job.field = field
     job.xphase = xphase
     job.yphase = yphase
     job.scale = scale
     job.prescale = prescale
+    job.transform = transform
     failure = try
         Base.disable_sigint() do
             for helper in helpers
@@ -108,6 +137,7 @@ function _apply_field!(team, field, xphase, yphase, scale, prescale)
         job.field = nothing
         job.xphase = nothing
         job.yphase = nothing
+        job.transform = nothing
     end
     isnothing(failure) || throw(failure)
     return field

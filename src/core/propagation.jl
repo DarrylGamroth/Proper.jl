@@ -26,6 +26,10 @@ end
     ny, nx = size(wf.field)
     f = prepare_fft_field!(ws, wf.field, ny, nx)
     pfft, pbfft = ensure_fft_plans!(ws, ny, nx, fft_planning_style(ctx))
+    plans = _signed_ffts!(ws)
+    if !isnothing(plans)
+        return _signed_columns!(wf, f, plans, d >= zero(T), curvature, qphase_workspace(ctx))
+    end
     padded = _padded_propagation_ffts!(ws, pfft, pbfft)
 
     if d >= zero(T)
@@ -43,6 +47,26 @@ end
         return wf
     end
     return _prop_qphase_strided!(wf, curvature, qphase_workspace(ctx), scale)
+end
+
+# Complete the strided axis before handing disjoint columns to the
+# workers. WTS needs only normalization. STW uses the updated sampling.
+function _signed_columns!(wf, field, plans, forward, curvature, ws)
+    strided = forward ? plans.strided_forward : plans.strided_backward
+    columns = forward ? plans.column_forward : plans.column_backward
+    mul!(field, strided, field)
+    wf.field = field
+    n = size(field, 1)
+    scale = inv(Float32(n))
+    team = something(plans.team)
+    if isnothing(curvature) || iszero(curvature)
+        _apply_field!(team, field, nothing, nothing, scale, nothing, columns)
+    else
+        dx = wf.sampling_m
+        x, y = _quadratic_phase_axes!(ws, (n, n), dx, dx, _spatial_phase_coefficient(wf, curvature))
+        _apply_field!(team, field, x, y, 1f0, scale, columns)
+    end
+    return wf
 end
 
 @inline function _signed_fft_step!(

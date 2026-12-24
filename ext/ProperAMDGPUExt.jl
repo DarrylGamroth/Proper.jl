@@ -79,6 +79,7 @@ function Proper.FFTWorkspace(::Type{<:AMDGPU.ROCArray}, ::Type{T}=Float64) where
         false,
         false,
         nothing,
+        nothing,
     )
 end
 

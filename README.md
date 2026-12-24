@@ -403,6 +403,38 @@ concurrent calls still need separate contexts. The
 [paired replay](bench/julia/steady_state/optical_field_columns.jl)
 compares the serial and parallel field loops at fixed FFTW settings.
 
+For ordinary waist-to-spherical and spherical-to-waist propagation, a
+measured 1024 × 1024 `ComplexF32` FFT on x86-64 can use eight workers
+for the transform and its output operations. Use FFTW.jl's FFTW provider,
+eight FFTW threads and at least eight default Julia threads.
+For example, with an existing waist wavefront `wf` and a
+distance `dz` in metres, prepare once and reuse the context.
+
+```julia
+prop_fftw_threads(8)
+ctx = Proper.RunContext(wf; fft_planning=Proper.FFTMeasureStyle())
+prop_wts(wf, dz, ctx)
+```
+
+FFTW completes the strided axis first. Each Julia worker then transforms
+64 contiguous columns at a time using a single-thread FFTW plan and
+immediately normalizes them, including any output curvature. The two
+axes run in sequence, so eight workers suffice. This changes floating-point
+rounding. The four extra plans share disposable planning storage, and the
+seven helpers start on first use. Export wisdom after planning to retain
+the axis plans. With inner parallelism disabled or an outer-parallel
+policy, the ordinary dense transform still runs. Prepared trains and
+planar-to-planar steps retain their existing transform execution.
+
+The [paired CPU benchmark](bench/julia/steady_state/signed_fft_columns.jl)
+checks both SPIDERS cameras against dense FFTs with the same phase worker
+budget. Its reference and candidate use separate contexts. On a Ryzen
+9 9950X3D with native FFTW workers, the median across 200 paired source
+ticks fell from 25.30 to 24.55 ms. Preparing the additional plans took
+about 90 ms with the original dense wisdom and 0.34 ms when the axis
+plans were also cached. See [#22](https://github.com/DarrylGamroth/Proper.jl/issues/22)
+for the test conditions and precision checks.
+
 For ordinary and prepared CPU Fresnel propagation on square `ComplexF32` grids
 of side 512, 1024, 3072 or 4096,
 single-worker x86-64 FFTW estimates can be sensitive to the column stride.

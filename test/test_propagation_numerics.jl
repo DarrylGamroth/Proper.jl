@@ -296,3 +296,88 @@ end
     Proper._apply_field!(team, field, nothing, nothing, 0.5f0, nothing)
     @test all(==(ComplexF32(-2, -1)), field)
 end
+
+@testset "Column FFT jobs match a direct signed DFT" begin
+    # Exercise two blocks per participant even on a single-thread test host.
+    n = 16
+    F = Proper.FFTW
+    λ, dx = 632.8e-9, 1.7e-5
+    input = [ComplexF32(sin(i + j / 7), cos(i / 3 - j)) for i in 1:n, j in 1:n]
+    wf = Proper.WaveFront(copy(input), λ, dx, 0.0, 1.0)
+    ws = Proper.QPhaseWorkspace(Float32)
+    team = Proper._field_team(Float32, 2)
+    plans = F.set_num_threads(1) do
+        scratch = similar(input)
+        block = view(scratch, :, 1:4)
+        Proper._SignedFFTs(F.plan_fft!(scratch, (2,)), F.plan_bfft!(scratch, (2,)),
+            F.plan_fft!(block, (1,)), F.plan_bfft!(block, (1,)), team)
+    end
+    short = copy(input[:, 1:15])
+    @test_throws DimensionMismatch Proper._apply_field!(team, short, nothing, nothing,
+        1f0, nothing, plans.column_forward)
+    @test short == input[:, 1:15]
+    for direction in (-1, 1), curvature in (nothing, 0.0, -0.037, 0.041)
+        expected = _direct_dft2(ComplexF64.(input), direction) ./ n
+        if !isnothing(curvature) && !iszero(curvature)
+            expected .*= _oracle_spatial_phase(n, dx, pi / (λ * curvature))
+        end
+        field = copy(input)
+        Proper._signed_columns!(wf, field, plans, direction == -1, curvature, ws)
+        @test wf.field === field
+        @test field ≈ expected rtol=3e-6
+        @test isnothing(team.job.transform) && isnothing(team.job.field)
+    end
+end
+
+@testset "Signed FFT planning and execution budgets" begin
+    F = Proper.FFTW
+    n = 1024
+    input = randn(MersenneTwister(710), ComplexF32, n, n)
+    eligible = Sys.ARCH === :x86_64 && F.fftw_provider == "fftw" &&
+        Threads.nthreads(:default) >= 8
+    @test Proper._signed_fft_eligible(input, F.MEASURE, 8) == eligible
+    @test !Proper._signed_fft_eligible(input, F.ESTIMATE, 8)
+    @test !Proper._signed_fft_eligible(input, F.MEASURE, 4)
+    @test !Proper._signed_fft_eligible(view(input, :, :), F.MEASURE, 8)
+    @test !Proper._signed_fft_eligible(similar(input, 512, 512), F.MEASURE, 8)
+    @test !Proper._signed_fft_eligible(similar(input, ComplexF64), F.MEASURE, 8)
+    if eligible
+        F.set_num_threads(8) do
+            λ, dx = 632.8e-9, 1.7e-5
+            wf = Proper.WaveFront(copy(input), λ, dx, 0.0, 1.0)
+            ctx = Proper.RunContext(wf; fft_planning=Proper.FFTMeasureStyle())
+            ws = Proper.fft_workspace(ctx)
+            # The live input can already be the FFT scratch when planning.
+            wf.field = Proper.prepare_fft_field!(ws, wf.field, n, n)
+            Proper.ensure_fft_plans!(ws, n, n, Proper.fft_planning_style(ctx))
+            @test F.get_num_threads() == 8
+            @test wf.field == input
+            @test isnothing(ws.signed.team)
+            for policy in (Proper.CPUInnerKernelPolicy(false, 0, false),
+                    Proper.CPUInnerKernelPolicy(true, n^2 + 1, false),
+                    Proper.CPUInnerKernelPolicy(true, 0, true))
+                Proper.with_cpu_inner_kernel_policy(policy) do
+                    @test isnothing(Proper._signed_ffts!(ws))
+                end
+            end
+            for d in (0.037, -0.037), curvature in (nothing, d)
+                copyto!(wf.field, input)
+                expected = (d > 0 ? F.fft : F.bfft)(ComplexF64.(input)) ./ n
+                if !isnothing(curvature)
+                    expected .*= _oracle_spatial_phase(n, dx, pi / (λ * curvature))
+                end
+                Proper._signed_fft_step!(Proper.fft_style(ctx), wf, d, n, ctx, ws, curvature)
+                @test wf.field === ws.scratch
+                @test wf.field ≈ expected rtol=3e-6
+                @test ws.signed.team.job.count == 8
+                @test all(h -> isnothing(h.job) && isnothing(h.failure), ws.signed.team.helpers)
+            end
+            Proper.ensure_fft_plans!(ws, n, n, Proper.FFTEstimateStyle())
+            @test isnothing(ws.signed)
+            Proper.ensure_fft_plans!(ws, n, n, Proper.FFTMeasureStyle())
+            @test !isnothing(ws.signed)
+            Proper.reset_workspace!(ws)
+            @test isnothing(ws.signed)
+        end
+    end
+end
